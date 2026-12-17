@@ -3,13 +3,14 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import current_user
 from app.db import get_session
 from app.deps import require_admin
-from app.models import Account, User
+from app.models import Account, ForecastItem, User
 from app.schemas import AccountCreate, AccountRead, AccountUpdate
 
 router = APIRouter(prefix="/api/accounts", tags=["accounts"])
@@ -17,6 +18,13 @@ router = APIRouter(prefix="/api/accounts", tags=["accounts"])
 
 def _not_found() -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
+
+
+def _has_forecast_items() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Account still has forecast items and cannot be deleted",
+    )
 
 
 async def _get_account_or_404(session: AsyncSession, account_id: int) -> Account:
@@ -83,6 +91,22 @@ async def delete_account(
 ) -> Response:
     """Delete a real account as an administrator."""
     account = await _get_account_or_404(session, account_id)
+    referencing_item = await session.scalar(
+        select(ForecastItem.id)
+        .where(
+            or_(
+                ForecastItem.account_id == account_id,
+                ForecastItem.transfer_to_account_id == account_id,
+            )
+        )
+        .limit(1)
+    )
+    if referencing_item is not None:
+        raise _has_forecast_items()
     await session.delete(account)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise _has_forecast_items() from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)

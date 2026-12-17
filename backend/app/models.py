@@ -1,4 +1,4 @@
-"""SQLAlchemy models for users, authentication tokens, accounts, and balances."""
+"""SQLAlchemy models for users, authentication tokens, accounts, balances, and plans."""
 
 from datetime import date, datetime
 
@@ -12,10 +12,13 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     String,
+    Text,
+    false,
     func,
     text,
     true,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -122,3 +125,90 @@ class BalanceSnapshot(Base):
     )
 
     account: Mapped[Account] = relationship(back_populates="balance_snapshots")
+
+
+class ForecastItem(Base):
+    """A planned income, expense, or transfer; plan data, never a bank fact.
+
+    Phase 1 deliberately omits ``scenario_id``, ``virtual_account_id`` and
+    ``category_id``: scenarios, virtual accounts and categories arrive in later
+    phases, so their columns and foreign keys are added once those tables exist.
+    """
+
+    __tablename__ = "forecast_items"
+    __table_args__ = (
+        CheckConstraint("kind IN ('income', 'expense', 'transfer')", name="kind"),
+        CheckConstraint("length(trim(description)) > 0", name="description_not_empty"),
+        CheckConstraint("amount_cents > 0", name="amount_positive"),
+        CheckConstraint(
+            "amount_low_cents IS NULL OR amount_low_cents > 0",
+            name="amount_low_positive",
+        ),
+        CheckConstraint(
+            "amount_high_cents IS NULL OR amount_high_cents > 0",
+            name="amount_high_positive",
+        ),
+        CheckConstraint(
+            "amount_low_cents IS NULL OR amount_high_cents IS NULL "
+            "OR amount_low_cents <= amount_high_cents",
+            name="amount_range_order",
+        ),
+        CheckConstraint(
+            "(amount_low_cents IS NULL OR amount_low_cents <= amount_cents) "
+            "AND (amount_high_cents IS NULL OR amount_cents <= amount_high_cents)",
+            name="amount_within_range",
+        ),
+        CheckConstraint("slack_days >= 0", name="slack_days_non_negative"),
+        CheckConstraint("end_date IS NULL OR end_date >= start_date", name="end_after_start"),
+        CheckConstraint(
+            "(kind = 'transfer') = (transfer_to_account_id IS NOT NULL)",
+            name="transfer_target",
+        ),
+        CheckConstraint(
+            "transfer_to_account_id IS NULL OR transfer_to_account_id <> account_id",
+            name="transfer_target_distinct",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # RESTRICT: deleting an account must not silently discard its plan items.
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("accounts.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    transfer_to_account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("accounts.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    amount_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    amount_low_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    amount_high_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    slack_days: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default=text("0"),
+        nullable=False,
+    )
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    recurrence_rule: Mapped[dict[str, object] | None] = mapped_column(JSONB, nullable=True)
+    is_confirmed: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=false(),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )

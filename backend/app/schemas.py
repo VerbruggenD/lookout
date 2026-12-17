@@ -1,4 +1,4 @@
-"""Pydantic schemas for user, account, and balance endpoints."""
+"""Pydantic schemas for user, account, balance, and forecast-item endpoints."""
 
 import re
 from datetime import date, datetime
@@ -6,7 +6,14 @@ from enum import StrEnum
 from typing import Annotated, Literal
 
 from fastapi_users import schemas
-from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 
 class UserRead(schemas.BaseUser[int]):
@@ -179,3 +186,174 @@ class BalancesSummary(BaseModel):
 
     accounts: list[AccountBalance]
     combined_balance_cents: int
+
+
+class ForecastItemKind(StrEnum):
+    """The three kinds of planned cash flow."""
+
+    INCOME = "income"
+    EXPENSE = "expense"
+    TRANSFER = "transfer"
+
+
+class RecurrenceFrequency(StrEnum):
+    """Supported recurrence frequencies."""
+
+    WEEKLY = "weekly"
+    MONTHLY = "monthly"
+    YEARLY = "yearly"
+
+
+class RecurrenceRule(BaseModel):
+    """Canonical recurrence shape stored in ``forecast_items.recurrence_rule``.
+
+    Unknown keys and wrong types are rejected. ``day_of_month`` is a desired day:
+    clamping it to shorter months belongs to the projection engine.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    frequency: RecurrenceFrequency
+    interval: Annotated[int, Field(strict=True, ge=1)] = 1
+    day_of_month: Annotated[int, Field(strict=True, ge=1, le=31)] | None = None
+
+    @model_validator(mode="after")
+    def validate_day_of_month(self) -> "RecurrenceRule":
+        if self.frequency == RecurrenceFrequency.WEEKLY and self.day_of_month is not None:
+            raise ValueError("day_of_month is only allowed for monthly or yearly recurrence")
+        return self
+
+
+ForecastDescription = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1),
+]
+# The columns are PostgreSQL integer (int4); bound inputs before they reach the DB.
+INT32_MAX = 2_147_483_647
+PositiveCents = Annotated[int, Field(strict=True, gt=0, le=INT32_MAX)]
+NonNegativeDays = Annotated[int, Field(strict=True, ge=0, le=INT32_MAX)]
+
+
+class ForecastItemFields(BaseModel):
+    """Fields shared by create and the merged validation of an update.
+
+    ``account_id``, ``transfer_to_account_id``, dates, amounts and the recurrence
+    rule are checked together so a partial update can never leave an item in a
+    state that a create would reject. Unknown fields are rejected.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: int
+    transfer_to_account_id: int | None = None
+    kind: ForecastItemKind
+    description: ForecastDescription
+    amount_cents: PositiveCents
+    amount_low_cents: PositiveCents | None = None
+    amount_high_cents: PositiveCents | None = None
+    slack_days: NonNegativeDays = 0
+    start_date: date
+    end_date: date | None = None
+    recurrence_rule: RecurrenceRule | None = None
+    is_confirmed: bool = False
+
+    @model_validator(mode="after")
+    def validate_consistency(self) -> "ForecastItemFields":
+        if self.kind == ForecastItemKind.TRANSFER:
+            if self.transfer_to_account_id is None:
+                raise ValueError("transfer_to_account_id is required for transfers")
+            if self.transfer_to_account_id == self.account_id:
+                raise ValueError("transfer_to_account_id must differ from account_id")
+        elif self.transfer_to_account_id is not None:
+            raise ValueError("transfer_to_account_id is only allowed for transfers")
+
+        if self.end_date is not None and self.end_date < self.start_date:
+            raise ValueError("end_date must not be before start_date")
+
+        if (
+            self.amount_low_cents is not None
+            and self.amount_high_cents is not None
+            and self.amount_low_cents > self.amount_high_cents
+        ):
+            raise ValueError("amount_low_cents must not exceed amount_high_cents")
+        if self.amount_low_cents is not None and self.amount_low_cents > self.amount_cents:
+            raise ValueError("amount_low_cents must not exceed amount_cents")
+        if self.amount_high_cents is not None and self.amount_cents > self.amount_high_cents:
+            raise ValueError("amount_cents must not exceed amount_high_cents")
+        return self
+
+
+class ForecastItemCreate(ForecastItemFields):
+    """Fields accepted when a user creates a forecast item."""
+
+
+class ForecastItemUpdate(BaseModel):
+    """Partial update; the merged result is validated as a create would be.
+
+    Non-nullable columns reject an explicit ``null``. Nullable columns
+    (``transfer_to_account_id``, ``amount_low_cents``, ``amount_high_cents``,
+    ``end_date``, ``recurrence_rule``) accept ``null`` to clear them. Unknown
+    fields are rejected. When ``recurrence_rule`` is supplied it replaces the
+    whole object; it is not merged field by field with the existing rule.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: int | None = None
+    transfer_to_account_id: int | None = None
+    kind: ForecastItemKind | None = None
+    description: ForecastDescription | None = None
+    amount_cents: PositiveCents | None = None
+    amount_low_cents: PositiveCents | None = None
+    amount_high_cents: PositiveCents | None = None
+    slack_days: NonNegativeDays | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    recurrence_rule: Annotated[
+        RecurrenceRule | None,
+        Field(
+            description=(
+                "Replaces the whole recurrence rule object when provided; it is not "
+                "merged field by field. Pass null to make the item one-off."
+            )
+        ),
+    ] = None
+    is_confirmed: bool | None = None
+
+    @field_validator(
+        "account_id",
+        "kind",
+        "description",
+        "amount_cents",
+        "slack_days",
+        "start_date",
+        "is_confirmed",
+        mode="before",
+    )
+    @classmethod
+    def reject_null(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Field must not be null")
+        return value
+
+
+class ForecastItemRead(BaseModel):
+    """Public representation of a forecast item."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    account_id: int
+    transfer_to_account_id: int | None
+    kind: ForecastItemKind
+    description: str
+    amount_cents: int
+    amount_low_cents: int | None
+    amount_high_cents: int | None
+    slack_days: int
+    start_date: date
+    end_date: date | None
+    recurrence_rule: RecurrenceRule | None
+    is_confirmed: bool
+    created_at: datetime
+    updated_at: datetime
