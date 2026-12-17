@@ -10,7 +10,7 @@ from starlette.types import ExceptionHandler
 from app.auth import auth_backend, ensure_bootstrap_admin, fastapi_users
 from app.config import get_settings
 from app.rate_limit import limit_login_router, limiter
-from app.routers import users
+from app.routers import accounts, users
 
 
 @asynccontextmanager
@@ -45,3 +45,4 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, cast(ExceptionHandler, _rate_limit_exceeded_handler))
 app.include_router(api)
 app.include_router(users.router)
+app.include_router(accounts.router)
