@@ -1,12 +1,13 @@
-"""SQLAlchemy models for users, authentication tokens, and accounts."""
+"""SQLAlchemy models for users, authentication tokens, accounts, and balances."""
 
-from datetime import datetime
+from datetime import date, datetime
 
 from fastapi_users_db_sqlalchemy import SQLAlchemyBaseUserTable
 from fastapi_users_db_sqlalchemy.access_token import SQLAlchemyBaseAccessTokenTable
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Integer,
@@ -86,3 +87,38 @@ class Account(Base):
         server_default=func.now(),
         nullable=False,
     )
+
+    balance_snapshots: Mapped[list["BalanceSnapshot"]] = relationship(
+        back_populates="account",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class BalanceSnapshot(Base):
+    """A manually entered balance for an account on a given date."""
+
+    __tablename__ = "balance_snapshots"
+    __table_args__ = (CheckConstraint("source IN ('manual', 'import')", name="snapshot_source"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    as_of_date: Mapped[date] = mapped_column(Date, nullable=False)
+    balance_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    source: Mapped[str] = mapped_column(
+        String(20),
+        default="manual",
+        server_default=text("'manual'"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    account: Mapped[Account] = relationship(back_populates="balance_snapshots")

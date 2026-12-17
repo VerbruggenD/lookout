@@ -1,9 +1,9 @@
-"""Pydantic schemas for user and account endpoints."""
+"""Pydantic schemas for user, account, and balance endpoints."""
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi_users import schemas
 from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
@@ -106,3 +106,76 @@ class AccountRead(BaseModel):
     currency: str
     is_active: bool
     created_at: datetime
+
+
+class SnapshotSource(StrEnum):
+    """Where a balance snapshot came from."""
+
+    MANUAL = "manual"
+    IMPORT = "import"
+
+
+class BalanceSnapshotCreate(BaseModel):
+    """Fields accepted when a user records a manual balance snapshot.
+
+    ``import`` is reserved for the future CSV import flow, so a manual create
+    only accepts ``manual`` and rejects anything else with a 422.
+    """
+
+    as_of_date: date
+    balance_cents: int
+    source: Literal["manual"] = "manual"
+
+    @field_validator("as_of_date")
+    @classmethod
+    def validate_as_of_date(cls, value: date) -> date:
+        if not date(1900, 1, 1) <= value <= date(2100, 12, 31):
+            raise ValueError("as_of_date must be between 1900-01-01 and 2100-12-31")
+        return value
+
+
+class BalanceSnapshotRead(BaseModel):
+    """Public representation of a balance snapshot."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    account_id: int
+    as_of_date: date
+    balance_cents: int
+    source: SnapshotSource
+    created_at: datetime
+
+
+class CurrentBalance(BaseModel):
+    """Derived current balance for one account.
+
+    Every field is ``null`` when the account has no balance data yet, so
+    clients can tell "unknown" apart from a genuine zero balance. The balance is
+    never stored; it is derived from the newest snapshot (and, later, imported
+    transactions).
+    """
+
+    balance_cents: int | None
+    as_of_date: date | None
+    source: SnapshotSource | None
+
+
+class AccountBalance(CurrentBalance):
+    """One account's identity plus its derived current balance."""
+
+    id: int
+    name: str
+    type: AccountType
+    is_active: bool
+
+
+class BalancesSummary(BaseModel):
+    """Current balances for every account plus their combined total.
+
+    Accounts without a balance contribute nothing to
+    ``combined_balance_cents`` rather than an invented zero.
+    """
+
+    accounts: list[AccountBalance]
+    combined_balance_cents: int
