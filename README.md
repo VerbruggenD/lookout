@@ -61,22 +61,17 @@ uv run uvicorn app.main:app --reload
 uv run pytest
 ```
 
-Frontend: see "Frontend setup" below, then `npm run dev` in `frontend/`.
-
-### Frontend setup (first time)
-
-The `frontend/` folder starts with only a Dockerfile. Generate the app:
+Frontend:
 
 ```bash
-npx create-next-app@latest frontend --ts --eslint --tailwind --app --src-dir --use-npm
+cd frontend
+npm ci
+npm run dev
 ```
 
-Then:
-
-1. Set `output: "standalone"` in `next.config`.
-2. Add scripts to `package.json`: `"typecheck": "tsc --noEmit"` (and `"test"` once you have tests).
-3. Keep the API calls relative (`/api/...`) so one image works in every environment.
-4. Commit `package-lock.json`; the Dockerfile and CI use `npm ci`.
+In development Next.js rewrites `/api/*` to `http://localhost:8000` (override with
+`BACKEND_URL`). API calls stay relative (`/api/...`) so one image works in every
+environment. Commit `package-lock.json`; the Dockerfile and CI use `npm ci`.
 
 ## Configuration
 
@@ -116,12 +111,32 @@ Review every generated migration before committing it. In containers,
   file and the real environment values for each environment. It pulls the
   published images and restarts the stack.
 
+## Local checks
+
+Install the hooks once (after `uv sync` in `backend/` and `npm ci` in
+`frontend/`):
+
+```bash
+pip install pre-commit && pre-commit install
+```
+
+On every commit pre-commit runs file hygiene checks (trailing whitespace, YAML/
+TOML/JSON validity, merge conflicts, private keys), Ruff lint and format, Pyright,
+backend pytest, and frontend ESLint, TypeScript and Vitest. Run everything
+(including the Next.js build) manually with:
+
+```bash
+./scripts/check.sh
+```
+
+CI runs the same checks against Postgres 16, runs a Gitleaks secret scan, and
+builds (and on pushes publishes) the Docker images.
+
 ## Security and public-repo rules
 
 - No credentials, keys or real data in this repository or its history.
 - Real KBC exports and database dumps are git-ignored; test data is synthetic
   and lives in `backend/tests/fixtures/`.
-- Install the hooks once: `pip install pre-commit && pre-commit install`.
 - Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 
 ## Project layout

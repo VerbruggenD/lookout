@@ -1,14 +1,22 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import cast
 
 from fastapi import APIRouter, FastAPI
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from starlette.types import ExceptionHandler
 
+from app.auth import auth_backend, ensure_bootstrap_admin, fastapi_users
 from app.config import get_settings
+from app.rate_limit import limit_login_router, limiter
+from app.routers import users
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     get_settings()  # fail fast when a required secret is missing or still a placeholder
+    await ensure_bootstrap_admin()
     yield
 
 
@@ -20,6 +28,12 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+api.include_router(
+    limit_login_router(fastapi_users.get_auth_router(auth_backend)),
+    prefix="/auth/cookie",
+    tags=["auth"],
+)
+
 app = FastAPI(
     title="Lookout",
     lifespan=lifespan,
@@ -27,4 +41,7 @@ app = FastAPI(
     openapi_url="/api/openapi.json",
     redoc_url=None,
 )
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, cast(ExceptionHandler, _rate_limit_exceeded_handler))
 app.include_router(api)
+app.include_router(users.router)

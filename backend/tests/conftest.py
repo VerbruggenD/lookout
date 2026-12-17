@@ -6,3 +6,4 @@ os.environ.setdefault(
 )
 os.environ.setdefault("SECRET_KEY", "test-only-secret-key-0123456789abcdef0123456789")
 os.environ.setdefault("ENVIRONMENT", "test")
+os.environ.setdefault("COOKIE_SECURE", "false")

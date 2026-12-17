@@ -11,6 +11,8 @@ dependencies = [
   "alembic>=1.14",
   "pydantic-settings>=2.6",
   # Add when auth lands: "fastapi-users[sqlalchemy]"
+  "fastapi-users[sqlalchemy]>=14",
+  "slowapi>=0.1.10",
 ]
 
 [dependency-groups]

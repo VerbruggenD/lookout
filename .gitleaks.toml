@@ -1,0 +1,12 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic test credentials only"
+paths = [
+  '''^backend/tests/''',
+  '''^frontend/src/.*\.test\.ts$''',
+]
+regexes = [
+  '''test-only-''',
+]
