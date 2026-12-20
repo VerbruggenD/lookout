@@ -27,6 +27,40 @@ export type UserUpdateInput = {
 
 export type AccountType = "checking" | "savings";
 
+export type VirtualAccountKind = "savings" | "spending";
+export type VirtualAccount = {
+  id: number;
+  backing_account_id: number;
+  name: string;
+  kind: VirtualAccountKind;
+  is_active: boolean;
+  created_at: string;
+};
+export type VirtualAccountInput = {
+  backing_account_id: number;
+  name: string;
+  kind: VirtualAccountKind;
+  is_active?: boolean;
+};
+export type VirtualAccountBalance = { balance_cents: number };
+export type PotAllocationKind = "allocate" | "release";
+export type PotAllocation = {
+  id: number;
+  virtual_account_id: number;
+  date: string;
+  amount_cents: number;
+  kind: PotAllocationKind;
+  note: string | null;
+  created_at: string;
+};
+export type PotAllocationCreateInput = {
+  virtual_account_id: number;
+  date: string;
+  amount_cents: number;
+  kind: PotAllocationKind;
+  note?: string | null;
+};
+
 export type SnapshotSource = "manual" | "import";
 
 export type Account = {
@@ -287,6 +321,28 @@ export function deleteUser(id: number): Promise<void> {
 
 export function fetchAccounts(): Promise<Account[]> {
   return apiFetch<Account[]>("/api/accounts");
+}
+
+export function fetchVirtualAccounts(): Promise<VirtualAccount[]> {
+  return apiFetch<VirtualAccount[]>("/api/virtual-accounts");
+}
+export function createVirtualAccount(input: VirtualAccountInput): Promise<VirtualAccount> {
+  return apiFetch<VirtualAccount>("/api/virtual-accounts", jsonRequest("POST", input));
+}
+export function updateVirtualAccount(id: number, input: Partial<VirtualAccountInput>): Promise<VirtualAccount> {
+  return apiFetch<VirtualAccount>(`/api/virtual-accounts/${id}`, jsonRequest("PATCH", input));
+}
+export function deleteVirtualAccount(id: number): Promise<void> {
+  return apiFetch<void>(`/api/virtual-accounts/${id}`, { method: "DELETE" });
+}
+export function fetchVirtualAccountBalance(id: number): Promise<VirtualAccountBalance> {
+  return apiFetch<VirtualAccountBalance>(`/api/virtual-accounts/${id}/balance`);
+}
+export function fetchPotAllocations(): Promise<PotAllocation[]> {
+  return apiFetch<PotAllocation[]>("/api/pot-allocations");
+}
+export function createPotAllocation(input: PotAllocationCreateInput): Promise<PotAllocation> {
+  return apiFetch<PotAllocation>("/api/pot-allocations", jsonRequest("POST", input));
 }
 
 export function createAccount(input: AccountCreateInput): Promise<Account> {

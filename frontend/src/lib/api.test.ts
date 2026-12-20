@@ -4,6 +4,8 @@ import {
   createAccount,
   createAccountSnapshot,
   createForecastItem,
+  createPotAllocation,
+  createVirtualAccount,
   deleteAccount,
   deleteForecastItem,
   fetchAccountBalance,
@@ -12,11 +14,16 @@ import {
   fetchBalances,
   fetchForecastItems,
   fetchProjection,
+  fetchPotAllocations,
+  fetchVirtualAccountBalance,
+  fetchVirtualAccounts,
   fetchUsers,
   login,
   updateAccount,
   updateForecastItem,
   updateMe,
+  updateVirtualAccount,
+  deleteVirtualAccount,
 } from "@/lib/api";
 
 afterEach(() => {
@@ -544,5 +551,42 @@ describe("projection API", () => {
     await expect(
       fetchProjection({ start_date: "2016-01-01", end_date: "2026-12-31" }),
     ).rejects.toThrow("projection window must not exceed 3660 days");
+  });
+});
+
+describe("virtual accounts and pot allocations API", () => {
+  it("lists, creates, updates and deletes virtual accounts and fetches the ledger balance", async () => {
+    const account = { id: 3, backing_account_id: 1, name: "Holiday", kind: "savings", is_active: true, created_at: "2026-01-01T00:00:00Z" };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([account]), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(account), { status: 201 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...account, name: "Trip" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ balance_cents: 5000 }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchVirtualAccounts()).resolves.toEqual([account]);
+    await expect(createVirtualAccount({ backing_account_id: 1, name: "Holiday", kind: "savings" })).resolves.toEqual(account);
+    await expect(updateVirtualAccount(3, { name: "Trip" })).resolves.toMatchObject({ name: "Trip" });
+    await expect(fetchVirtualAccountBalance(3)).resolves.toEqual({ balance_cents: 5000 });
+    await expect(deleteVirtualAccount(3)).resolves.toBeUndefined();
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      "/api/virtual-accounts", "/api/virtual-accounts", "/api/virtual-accounts/3",
+      "/api/virtual-accounts/3/balance", "/api/virtual-accounts/3",
+    ]);
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: "POST", body: JSON.stringify({ backing_account_id: 1, name: "Holiday", kind: "savings" }) });
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({ method: "PATCH", body: JSON.stringify({ name: "Trip" }) });
+  });
+
+  it("lists and creates pot allocations using backend snake_case fields", async () => {
+    const allocation = { id: 8, virtual_account_id: 3, date: "2026-02-01", amount_cents: 5000, kind: "allocate", note: "Monthly", created_at: "2026-02-01T00:00:00Z" };
+    const input = { virtual_account_id: 3, date: "2026-02-01", amount_cents: 5000, kind: "allocate" as const, note: "Monthly" };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([allocation]), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(allocation), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchPotAllocations()).resolves.toEqual([allocation]);
+    await expect(createPotAllocation(input)).resolves.toEqual(allocation);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/pot-allocations", expect.objectContaining({ credentials: "include" }));
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/pot-allocations", expect.objectContaining({ method: "POST", body: JSON.stringify(input) }));
   });
 });
