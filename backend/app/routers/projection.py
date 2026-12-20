@@ -1,0 +1,153 @@
+"""Projection route: expose the pure projection engine over HTTP.
+
+All planner data is shared, so any authenticated user may read the projection.
+The route only loads rows and maps them into the engine's plain dataclasses;
+all projection arithmetic stays in ``app.projection``.
+"""
+
+from collections.abc import Sequence
+from datetime import date
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth import current_user
+from app.balances import derive_current_balance
+from app.db import get_session
+from app.models import Account, ForecastItem, User
+from app.projection import (
+    AccountBalance,
+    ForecastItemInput,
+    ForecastKind,
+    Granularity,
+    ProjectionPoint,
+    ProjectionWindow,
+    RecurrenceFrequency,
+    RecurrenceRuleInput,
+    project_balances,
+)
+from app.schemas import (
+    ProjectionAccountRead,
+    ProjectionExcludedItemRead,
+    ProjectionExclusionReason,
+    ProjectionGranularity,
+    ProjectionPointRead,
+    ProjectionRead,
+    RecurrenceRule,
+)
+
+router = APIRouter(prefix="/api/projection", tags=["projection"])
+
+# Cap the requested window at ten years (3660 days between start and end, i.e.
+# at most 3661 daily points). Larger requests are rejected rather than
+# generating a huge series.
+MAX_WINDOW_DAYS = 3660
+
+
+def _to_engine_item(item: ForecastItem) -> ForecastItemInput:
+    recurrence_rule: RecurrenceRuleInput | None = None
+    if item.recurrence_rule is not None:
+        # Rows are validated on write; re-validating here normalizes the JSONB
+        # dict into the engine's canonical rule shape.
+        rule = RecurrenceRule.model_validate(item.recurrence_rule)
+        recurrence_rule = RecurrenceRuleInput(
+            frequency=RecurrenceFrequency(rule.frequency.value),
+            interval=rule.interval,
+            day_of_month=rule.day_of_month,
+        )
+    return ForecastItemInput(
+        id=item.id,
+        account_id=item.account_id,
+        kind=ForecastKind(item.kind),
+        amount_cents=item.amount_cents,
+        start_date=item.start_date,
+        transfer_to_account_id=item.transfer_to_account_id,
+        end_date=item.end_date,
+        recurrence_rule=recurrence_rule,
+        is_confirmed=item.is_confirmed,
+    )
+
+
+def _to_point_reads(points: Sequence[ProjectionPoint]) -> list[ProjectionPointRead]:
+    return [
+        ProjectionPointRead(date=point.date, balance_cents=point.balance_cents) for point in points
+    ]
+
+
+@router.get("", response_model=ProjectionRead)
+async def get_projection(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _: Annotated[User, Depends(current_user)],
+    start_date: Annotated[date, Query(description="First day of the window (inclusive)")],
+    end_date: Annotated[date, Query(description="Last day of the window (inclusive)")],
+    granularity: Annotated[ProjectionGranularity, Query()] = ProjectionGranularity.DAILY,
+    floor_cents: Annotated[int, Query()] = 0,
+) -> ProjectionRead:
+    """Project balances for all accounts with a known current balance."""
+    if end_date < start_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="end_date must not be before start_date",
+        )
+    if (end_date - start_date).days > MAX_WINDOW_DAYS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"projection window must not exceed {MAX_WINDOW_DAYS} days",
+        )
+
+    accounts = list((await session.scalars(select(Account).order_by(Account.id))).all())
+    names = {account.id: account.name for account in accounts}
+    engine_accounts: list[AccountBalance] = []
+    for account in accounts:
+        point = await derive_current_balance(session, account.id)
+        if point is not None:
+            engine_accounts.append(
+                AccountBalance(
+                    account_id=account.id,
+                    balance_cents=point.balance_cents,
+                    as_of_date=point.as_of_date,
+                )
+            )
+
+    items = list((await session.scalars(select(ForecastItem).order_by(ForecastItem.id))).all())
+    result = project_balances(
+        engine_accounts,
+        [_to_engine_item(item) for item in items],
+        ProjectionWindow(
+            start_date=start_date,
+            end_date=end_date,
+            granularity=Granularity(granularity.value),
+            floor_cents=floor_cents,
+        ),
+    )
+
+    return ProjectionRead(
+        start_date=start_date,
+        end_date=end_date,
+        granularity=granularity,
+        floor_cents=floor_cents,
+        accounts=[
+            ProjectionAccountRead(
+                account_id=entry.account_id,
+                name=names[entry.account_id],
+                points=_to_point_reads(entry.points),
+                min_balance_cents=entry.min_balance_cents,
+                min_balance_date=entry.min_balance_date,
+                first_below_floor_date=entry.first_below_floor_date,
+            )
+            for entry in result.accounts
+        ],
+        combined_points=_to_point_reads(result.combined_points),
+        combined_min_balance_cents=result.combined_min_balance_cents,
+        combined_min_balance_date=result.combined_min_balance_date,
+        combined_first_below_floor_date=result.combined_first_below_floor_date,
+        excluded=[
+            ProjectionExcludedItemRead(
+                item_id=entry.item_id,
+                reason=ProjectionExclusionReason(entry.reason.value),
+            )
+            for entry in result.excluded
+        ],
+    )

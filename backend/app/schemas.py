@@ -1,4 +1,4 @@
-"""Pydantic schemas for user, account, balance, forecast-item, and agenda-entry endpoints."""
+"""Pydantic schemas for user, account, balance, forecast-item, agenda, and projection endpoints."""
 
 import datetime as dt
 import re
@@ -358,6 +358,64 @@ class ForecastItemRead(BaseModel):
     is_confirmed: bool
     created_at: datetime
     updated_at: datetime
+
+
+class ProjectionGranularity(StrEnum):
+    """Sampling cadence of the projected balance series."""
+
+    DAILY = "daily"
+    WEEKLY = "weekly"
+
+
+class ProjectionExclusionReason(StrEnum):
+    """Why a forecast item was left out of the projection."""
+
+    ACCOUNT_BALANCE_UNKNOWN = "account_balance_unknown"
+    TRANSFER_SOURCE_BALANCE_UNKNOWN = "transfer_source_balance_unknown"
+    TRANSFER_TARGET_BALANCE_UNKNOWN = "transfer_target_balance_unknown"
+
+
+class ProjectionPointRead(BaseModel):
+    """One sampled date and the projected balance on that date."""
+
+    date: date
+    balance_cents: int
+
+
+class ProjectionAccountRead(BaseModel):
+    """Projected series and summary figures for one account with a known balance."""
+
+    account_id: int
+    name: str
+    points: list[ProjectionPointRead]
+    min_balance_cents: int
+    min_balance_date: date
+    first_below_floor_date: date | None
+
+
+class ProjectionExcludedItemRead(BaseModel):
+    """A forecast item that could not be projected, with a machine-readable reason."""
+
+    item_id: int
+    reason: ProjectionExclusionReason
+
+
+class ProjectionRead(BaseModel):
+    """A projection result plus the window it was computed for.
+
+    ``combined_*`` figures are null when no account has a known balance.
+    """
+
+    start_date: date
+    end_date: date
+    granularity: ProjectionGranularity
+    floor_cents: int
+    accounts: list[ProjectionAccountRead]
+    combined_points: list[ProjectionPointRead]
+    combined_min_balance_cents: int | None
+    combined_min_balance_date: date | None
+    combined_first_below_floor_date: date | None
+    excluded: list[ProjectionExcludedItemRead]
 
 
 AgendaTitle = Annotated[
