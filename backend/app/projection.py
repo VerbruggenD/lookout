@@ -85,6 +85,8 @@ class ForecastItemInput:
     is_confirmed: bool = False
     amount_low_cents: int | None = None
     amount_high_cents: int | None = None
+    slack_days: int = 0
+    occurrence_offset_days: int = 0
 
 
 @dataclass(frozen=True)
@@ -152,14 +154,15 @@ def apply_forecast_amount_case(
     """Return copied forecast items with amounts adjusted for a scenario.
 
     Missing bounds fall back to the entered amount, and transfers are unchanged.
-    The current projection input has no ``slack_days``; ``is_confirmed`` is
-    preserved but does not affect scenario amounts.
+    Pessimistic and optimistic cases delay and advance unconfirmed income by its
+    slack, respectively; confirmed items never vary.
     """
     amount_case = ForecastAmountCase(case)
     transformed: list[ForecastItemInput] = []
     for item in items:
         amount = item.amount_cents
-        if amount_case is not ForecastAmountCase.EXPECTED:
+        occurrence_offset_days = item.occurrence_offset_days
+        if not item.is_confirmed and amount_case is not ForecastAmountCase.EXPECTED:
             kind = ForecastKind(item.kind)
             if kind is not ForecastKind.TRANSFER:
                 use_low = (kind is ForecastKind.INCOME) == (
@@ -167,7 +170,19 @@ def apply_forecast_amount_case(
                 )
                 bound = item.amount_low_cents if use_low else item.amount_high_cents
                 amount = item.amount_cents if bound is None else bound
-        transformed.append(replace(item, amount_cents=amount))
+                if kind is ForecastKind.INCOME and item.slack_days:
+                    occurrence_offset_days += (
+                        item.slack_days
+                        if amount_case is ForecastAmountCase.PESSIMISTIC
+                        else -item.slack_days
+                    )
+        transformed.append(
+            replace(
+                item,
+                amount_cents=amount,
+                occurrence_offset_days=occurrence_offset_days,
+            )
+        )
     return transformed
 
 
@@ -192,19 +207,30 @@ def expand_occurrences(
 
     Occurrences never fall before ``item.start_date`` or after ``item.end_date``
     (when present). Monthly and yearly occurrences clamp to the last day of a
-    shorter month without drifting their anchor day.
+    shorter month without drifting their anchor day. Scenario offsets shift
+    each occurrence after recurrence expansion.
     """
     if window_end < window_start:
         return []
 
-    lower = max(window_start, item.start_date)
-    upper = window_end if item.end_date is None else min(window_end, item.end_date)
+    target_start, target_end = window_start, window_end
+    source_start = _shift_date(target_start, -item.occurrence_offset_days)
+    source_end = _shift_date(target_end, -item.occurrence_offset_days)
+    lower = max(source_start, item.start_date)
+    upper = source_end if item.end_date is None else min(source_end, item.end_date)
     if upper < lower:
         return []
 
     rule = item.recurrence_rule
     if rule is None:
-        return [item.start_date] if lower <= item.start_date <= upper else []
+        occurrences = [item.start_date] if lower <= item.start_date <= upper else []
+        return [
+            shifted
+            for occurrence in occurrences
+            if target_start
+            <= (shifted := _shift_date(occurrence, item.occurrence_offset_days))
+            <= target_end
+        ]
 
     try:
         frequency = RecurrenceFrequency(rule.frequency)
@@ -220,12 +246,29 @@ def expand_occurrences(
             raise ValueError("day_of_month is only allowed for monthly or yearly recurrence")
 
     if frequency is RecurrenceFrequency.WEEKLY:
-        return _weekly_occurrences(item.start_date, interval, lower, upper)
-    if frequency is RecurrenceFrequency.MONTHLY:
+        occurrences = _weekly_occurrences(item.start_date, interval, lower, upper)
+    elif frequency is RecurrenceFrequency.MONTHLY:
         anchor_day = rule.day_of_month if rule.day_of_month is not None else item.start_date.day
-        return _monthly_occurrences(item.start_date, anchor_day, interval, lower, upper)
-    anchor_day = rule.day_of_month if rule.day_of_month is not None else item.start_date.day
-    return _yearly_occurrences(item.start_date, anchor_day, interval, lower, upper)
+        occurrences = _monthly_occurrences(item.start_date, anchor_day, interval, lower, upper)
+    else:
+        anchor_day = rule.day_of_month if rule.day_of_month is not None else item.start_date.day
+        occurrences = _yearly_occurrences(item.start_date, anchor_day, interval, lower, upper)
+    return [
+        shifted
+        for occurrence in occurrences
+        if (
+            target_start
+            <= (shifted := _shift_date(occurrence, item.occurrence_offset_days))
+            <= target_end
+        )
+    ]
+
+
+def _shift_date(day: date, offset_days: int) -> date:
+    try:
+        return day + timedelta(days=offset_days)
+    except OverflowError:
+        return date.max if offset_days > 0 else date.min
 
 
 def _weekly_occurrences(

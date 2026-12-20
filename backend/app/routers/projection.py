@@ -110,6 +110,7 @@ def _to_engine_item(item: ForecastItem) -> ForecastItemInput:
         is_confirmed=item.is_confirmed,
         amount_low_cents=item.amount_low_cents,
         amount_high_cents=item.amount_high_cents,
+        slack_days=item.slack_days,
     )
 
 

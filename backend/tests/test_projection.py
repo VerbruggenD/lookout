@@ -38,6 +38,7 @@ def _item(
     is_confirmed: bool = False,
     amount_low_cents: int | None = None,
     amount_high_cents: int | None = None,
+    slack_days: int = 0,
 ) -> ForecastItemInput:
     return ForecastItemInput(
         id=item_id,
@@ -51,6 +52,7 @@ def _item(
         is_confirmed=is_confirmed,
         amount_low_cents=amount_low_cents,
         amount_high_cents=amount_high_cents,
+        slack_days=slack_days,
     )
 
 
@@ -152,7 +154,6 @@ def test_forecast_amount_case_is_immutable_and_preserves_other_fields() -> None:
         start_date=date(2026, 2, 1),
         end_date=date(2026, 3, 1),
         recurrence_rule=RecurrenceRuleInput(RecurrenceFrequency.MONTHLY),
-        is_confirmed=True,
         amount_low_cents=800,
         amount_high_cents=1200,
     )
@@ -165,12 +166,51 @@ def test_forecast_amount_case_is_immutable_and_preserves_other_fields() -> None:
         start_date=date(2026, 2, 1),
         end_date=date(2026, 3, 1),
         recurrence_rule=RecurrenceRuleInput(RecurrenceFrequency.MONTHLY),
-        is_confirmed=True,
         amount_low_cents=800,
         amount_high_cents=1200,
     )
     assert transformed[0] is not item
     assert item.amount_cents == 1000
+
+
+@pytest.mark.parametrize(
+    ("case", "dates"),
+    [
+        (ForecastAmountCase.EXPECTED, [date(2026, 2, 1), date(2026, 3, 1)]),
+        (ForecastAmountCase.PESSIMISTIC, [date(2026, 2, 3), date(2026, 3, 3)]),
+        (ForecastAmountCase.OPTIMISTIC, [date(2026, 1, 30), date(2026, 2, 27)]),
+    ],
+)
+def test_income_slack_shifts_all_recurrences_by_case(
+    case: ForecastAmountCase, dates: list[date]
+) -> None:
+    item = _item(
+        kind=ForecastKind.INCOME,
+        start_date=date(2026, 2, 1),
+        end_date=date(2026, 3, 1),
+        recurrence_rule=RecurrenceRuleInput(RecurrenceFrequency.MONTHLY, day_of_month=1),
+        slack_days=2,
+    )
+
+    transformed = apply_forecast_amount_case([item], case)[0]
+
+    assert expand_occurrences(transformed, date(2026, 1, 1), date(2026, 3, 31)) == dates
+
+
+def test_confirmed_forecast_items_never_vary() -> None:
+    item = _item(
+        kind=ForecastKind.INCOME,
+        start_date=date(2026, 2, 1),
+        amount_cents=1000,
+        amount_low_cents=800,
+        amount_high_cents=1200,
+        slack_days=3,
+        is_confirmed=True,
+    )
+
+    transformed = apply_forecast_amount_case([item], ForecastAmountCase.PESSIMISTIC)[0]
+
+    assert transformed == item
 
 
 def test_one_off_occurrence_respects_item_start_and_window() -> None:

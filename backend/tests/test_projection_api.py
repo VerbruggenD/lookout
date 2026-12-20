@@ -585,6 +585,38 @@ def test_projection_includes_three_case_agenda_goal_results(clean_database: None
         ]
 
 
+def test_goal_likelihood_applies_income_slack_without_changing_expected_projection(
+    clean_database: None,
+) -> None:
+    with TestClient(app) as client:
+        _login_admin(client)
+        account_id = _create_account(client)
+        _post_snapshot(client, account_id, "2026-01-01", 100_000)
+        _post_item(
+            client,
+            account_id,
+            amount_cents=10_000,
+            start_date="2026-01-10",
+            slack_days=2,
+        )
+        _post_agenda_goal(
+            client,
+            target_account_id=account_id,
+            date="2026-01-10",
+            goal_amount_cents=110_000,
+        )
+
+        body = _projection(client, start_date="2026-01-01", end_date="2026-01-12")
+
+        assert body["accounts"][0]["points"][9]["balance_cents"] == 110_000
+        assert body["accounts"][0]["points"][11]["balance_cents"] == 110_000
+        goal = body["goals"][0]
+        assert goal["pessimistic"] == {"margin_cents": -10_000, "passed": False}
+        assert goal["expected"] == {"margin_cents": 0, "passed": True}
+        assert goal["optimistic"] == {"margin_cents": 0, "passed": True}
+        assert goal["rating"] == "Likely"
+
+
 def test_weekly_projection_evaluates_pot_target_at_exact_due_date(
     clean_database: None,
 ) -> None:
