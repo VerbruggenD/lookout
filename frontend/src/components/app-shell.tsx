@@ -23,6 +23,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Link href="/accounts" className="hover:text-slate-900">
                   Accounts
                 </Link>
+                <Link href="/pots" className="hover:text-slate-900">
+                  Pots
+                </Link>
                 <Link href="/forecast" className="hover:text-slate-900">
                   Forecast
                 </Link>
