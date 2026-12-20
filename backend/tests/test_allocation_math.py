@@ -5,9 +5,13 @@ from datetime import date
 import pytest
 
 from app.allocation_math import (
+    BackingCashPoint,
+    BackingPotPoint,
+    BackingPotSeries,
     PlannedAllocationRule,
     planned_allocation_cents,
     project_planned_allocations,
+    project_unallocated_remainders,
 )
 
 
@@ -77,3 +81,24 @@ def test_invalid_mode_raises_for_eligible_occurrence() -> None:
             value=500,
             start_date=date(2026, 1, 1),
         )
+
+
+def test_unallocated_remainder_staggered_pots_negative_and_conserved() -> None:
+    d1, d2, d3 = date(2026, 1, 1), date(2026, 1, 2), date(2026, 1, 3)
+    result = project_unallocated_remainders(
+        backing_cash_points=[
+            BackingCashPoint(d1, 4, 1_000),
+            BackingCashPoint(d2, 4, 1_500),
+            BackingCashPoint(d3, 4, 600),
+        ],
+        pot_series=[
+            BackingPotSeries(10, 4, [BackingPotPoint(d1, 200), BackingPotPoint(d3, 300)]),
+            BackingPotSeries(11, 4, [BackingPotPoint(d2, 400)]),
+        ],
+    )
+    assert [point.balance_cents for point in result] == [400, 900, -100]
+    pot_totals = [600, 600, 700]
+    assert all(
+        point.balance_cents + pot_total == cash
+        for point, pot_total, cash in zip(result, pot_totals, [1_000, 1_500, 600], strict=True)
+    )

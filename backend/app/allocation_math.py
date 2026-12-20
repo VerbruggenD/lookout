@@ -49,6 +49,66 @@ class AllocationPoint:
 
 
 @dataclass(frozen=True)
+class BackingCashPoint:
+    date: date
+    backing_account_id: int
+    balance_cents: int
+
+
+@dataclass(frozen=True)
+class BackingPotPoint:
+    date: date
+    balance_cents: int
+
+
+@dataclass(frozen=True)
+class BackingPotSeries:
+    virtual_account_id: int
+    backing_account_id: int
+    points: list[BackingPotPoint]
+
+
+@dataclass(frozen=True)
+class UnallocatedPoint:
+    date: date
+    backing_account_id: int
+    balance_cents: int
+
+
+def project_unallocated_remainders(
+    *,
+    backing_cash_points: Sequence[BackingCashPoint],
+    pot_series: Sequence[BackingPotSeries],
+) -> list[UnallocatedPoint]:
+    """Return cash less latest pot balances for each backing-account cash point.
+
+    Pot points are carried forward by date. A pot with no point on or before a cash
+    date contributes its earliest (initial) point, even when that point is later.
+    Series are assumed nonempty; repeated dates use the last point in input order.
+    """
+    sorted_series = [
+        (series.backing_account_id, sorted(series.points, key=lambda point: point.date))
+        for series in pot_series
+    ]
+    result = []
+    for cash in backing_cash_points:
+        pot_total = 0
+        for account_id, points in sorted_series:
+            if account_id != cash.backing_account_id or not points:
+                continue
+            latest = points[0]
+            for point in points:
+                if point.date > cash.date:
+                    break
+                latest = point
+            pot_total += latest.balance_cents
+        result.append(
+            UnallocatedPoint(cash.date, cash.backing_account_id, cash.balance_cents - pot_total)
+        )
+    return result
+
+
+@dataclass(frozen=True)
 class PotAllocationSeries:
     virtual_account_id: int
     points: list[AllocationPoint]
