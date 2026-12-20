@@ -19,7 +19,15 @@ from sqlalchemy.pool import NullPool
 from app import auth as auth_module
 from app.db import get_session
 from app.main import app
-from app.models import Account, ForecastItem, User
+from app.models import (
+    Account,
+    AgendaEntry,
+    AllocationRule,
+    ForecastItem,
+    PotAllocation,
+    User,
+    VirtualAccount,
+)
 from app.rate_limit import limiter
 
 TEST_DATABASE_URL = os.environ.get("LOOKOUT_TEST_DATABASE_URL")
@@ -59,7 +67,11 @@ def clean_database(
     async def clear_data() -> None:
         async with sessionmaker() as session:
             # Forecast items reference accounts with ON DELETE RESTRICT.
+            await session.execute(delete(AgendaEntry))
+            await session.execute(delete(PotAllocation))
+            await session.execute(delete(AllocationRule))
             await session.execute(delete(ForecastItem))
+            await session.execute(delete(VirtualAccount))
             await session.execute(delete(Account))
             await session.execute(delete(User))
             await session.commit()
@@ -119,6 +131,21 @@ def _post_item(client: TestClient, account_id: int, **overrides: object) -> dict
     }
     payload.update(overrides)
     response = client.post("/api/forecast-items", json=payload)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _post_agenda_goal(client: TestClient, **overrides: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "title": "Cash target",
+        "date": "2026-01-10",
+        "goal_type": "cash_check",
+        "target_kind": "unallocated",
+        "target_account_id": overrides.pop("target_account_id"),
+        "goal_amount_cents": 111_000,
+    }
+    payload.update(overrides)
+    response = client.post("/api/agenda-entries", json=payload)
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -523,6 +550,39 @@ def test_projection_unallocated_conserves_cash_after_actual_and_planned_allocati
             unallocated_by_date[day] + pot_by_date[day] == cash
             for day, cash in cash_by_date.items()
         )
+
+
+def test_projection_includes_three_case_agenda_goal_results(clean_database: None) -> None:
+    with TestClient(app) as client:
+        _login_admin(client)
+        account_id = _create_account(client)
+        _post_snapshot(client, account_id, "2026-01-01", 100_000)
+        _post_item(
+            client,
+            account_id,
+            kind="income",
+            amount_cents=10_000,
+            amount_low_cents=8_000,
+            amount_high_cents=12_000,
+            start_date="2026-01-10",
+        )
+        agenda = _post_agenda_goal(client, target_account_id=account_id)
+
+        body = _projection(client, start_date="2026-01-01", end_date="2026-01-10")
+
+        assert body["accounts"][0]["points"][0]["balance_cents"] == 100_000
+        assert body["accounts"][0]["points"][-1]["balance_cents"] == 110_000
+        assert body["goals"] == [
+            {
+                "agenda_entry_id": agenda["id"],
+                "goal_type": "cash_check",
+                "pessimistic": {"margin_cents": -3_000, "passed": False},
+                "expected": {"margin_cents": -1_000, "passed": False},
+                "optimistic": {"margin_cents": 1_000, "passed": True},
+                "rating": "At risk",
+                "extra_monthly_saving_cents": 0,
+            }
+        ]
 
 
 def test_projection_applies_recurring_source_rule_at_each_occurrence(clean_database: None) -> None:

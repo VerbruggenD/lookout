@@ -7,10 +7,10 @@ all projection arithmetic stays in ``app.projection``.
 
 from collections.abc import Sequence
 from datetime import date
-from typing import Annotated
+from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import case, select
+from sqlalchemy import case, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.allocation_math import (
@@ -26,9 +26,11 @@ from app.allocation_math import (
 from app.auth import current_user
 from app.balances import derive_current_balance
 from app.db import get_session
-from app.models import Account, ForecastItem, PotAllocation, User, VirtualAccount
+from app.goal_evaluation import BalancePoint, GoalSpec, GoalType, evaluate_goal
+from app.models import Account, AgendaEntry, ForecastItem, PotAllocation, User, VirtualAccount
 from app.projection import (
     AccountBalance,
+    ForecastAmountCase,
     ForecastItemInput,
     ForecastKind,
     Granularity,
@@ -36,6 +38,7 @@ from app.projection import (
     ProjectionWindow,
     RecurrenceFrequency,
     RecurrenceRuleInput,
+    apply_forecast_amount_case,
     project_balances,
 )
 from app.projection_allocation_adapter import prepare_allocation_inputs
@@ -43,6 +46,8 @@ from app.schemas import (
     ProjectionAccountRead,
     ProjectionExcludedItemRead,
     ProjectionExclusionReason,
+    ProjectionGoalCaseRead,
+    ProjectionGoalRead,
     ProjectionGranularity,
     ProjectionPointRead,
     ProjectionPotRead,
@@ -198,6 +203,7 @@ async def get_projection(
     prepared = await prepare_allocation_inputs(
         session, [_to_engine_item(item) for item in items], start_date, end_date
     )
+    base_pot_points = {pot_id: list(points) for pot_id, points in pot_points.items()}
     occurrences_by_item: dict[int, list] = {}
     for occurrence in prepared.income_occurrences:
         occurrences_by_item.setdefault(occurrence.item_id, []).append(occurrence)
@@ -251,6 +257,143 @@ async def get_projection(
         ],
     )
 
+    agenda_goals = list(
+        (
+            await session.scalars(
+                select(AgendaEntry)
+                .where(AgendaEntry.goal_type != "none")
+                .order_by(desc(AgendaEntry.priority), AgendaEntry.date, AgendaEntry.id)
+            )
+        ).all()
+    )
+    goal_reads: list[ProjectionGoalRead] = []
+    engine_items = [_to_engine_item(item) for item in items]
+    for entry in agenda_goals:
+        if entry.goal_type not in ("pot_target", "cash_check", "floor"):
+            continue
+        goal_type = cast(GoalType, entry.goal_type)
+        case_points: dict[ForecastAmountCase, tuple[BalancePoint, ...]] = {}
+        for amount_case in (
+            ForecastAmountCase.PESSIMISTIC,
+            ForecastAmountCase.EXPECTED,
+            ForecastAmountCase.OPTIMISTIC,
+        ):
+            transformed = apply_forecast_amount_case(engine_items, amount_case)
+            case_result = project_balances(
+                engine_accounts,
+                transformed,
+                ProjectionWindow(
+                    start_date=start_date,
+                    end_date=end_date,
+                    granularity=Granularity(granularity.value),
+                    floor_cents=floor_cents,
+                ),
+            )
+
+            case_prepared = await prepare_allocation_inputs(
+                session, transformed, start_date, end_date
+            )
+            case_occurrences: dict[int, list] = {}
+            for occurrence in case_prepared.income_occurrences:
+                case_occurrences.setdefault(occurrence.item_id, []).append(occurrence)
+            case_allocation_events: list[tuple[int, date, int]] = []
+            for rule in case_prepared.rules:
+                source_item = source_items.get(rule.source_item_id)
+                if source_item is None:
+                    continue
+                for occurrence in case_occurrences.get(rule.source_item_id, []):
+                    amount = planned_allocation_cents(
+                        income_cents=occurrence.amount_cents,
+                        occurrence_date=occurrence.date,
+                        source_kind=source_item.kind,
+                        mode=rule.mode,
+                        value=rule.value,
+                        start_date=rule.start_date,
+                        end_date=rule.end_date,
+                    )
+                    if amount is not None:
+                        case_allocation_events.append(
+                            (rule.virtual_account_id, occurrence.date, amount)
+                        )
+
+            case_pot_points = add_planned_allocations_to_ledger_points(
+                {
+                    pot_id: [AllocationPoint(point.date, point.balance_cents) for point in points]
+                    for pot_id, points in base_pot_points.items()
+                },
+                case_allocation_events,
+            )
+
+            if entry.target_virtual_account_id is not None:
+                source_points = case_pot_points.get(entry.target_virtual_account_id, [])
+            elif entry.target_account_id is not None:
+                case_unallocated = project_unallocated_remainders(
+                    backing_cash_points=[
+                        BackingCashPoint(point.date, account.account_id, point.balance_cents)
+                        for account in case_result.accounts
+                        for point in account.points
+                    ],
+                    pot_series=[
+                        BackingPotSeries(
+                            virtual_account_id=pot.id,
+                            backing_account_id=pot.backing_account_id,
+                            points=[
+                                BackingPotPoint(
+                                    point.date,
+                                    point.balance_cents,
+                                )
+                                for point in case_pot_points[pot.id]
+                            ],
+                        )
+                        for pot in virtual_accounts
+                    ],
+                )
+                source_points = [
+                    point
+                    for point in case_unallocated
+                    if point.backing_account_id == entry.target_account_id
+                ]
+            else:
+                source_points = case_result.combined_points
+
+            case_points[amount_case] = tuple(
+                BalancePoint(point.date, point.balance_cents) for point in source_points
+            )
+
+        goal_spec = GoalSpec(
+            goal_type=goal_type,
+            target_cents=entry.goal_amount_cents,
+            due_date=entry.date,
+            window_start=entry.window_start,
+            window_end=entry.window_end,
+        )
+        evaluation = evaluate_goal(
+            goal_spec,
+            case_points[ForecastAmountCase.PESSIMISTIC],
+            case_points[ForecastAmountCase.EXPECTED],
+            case_points[ForecastAmountCase.OPTIMISTIC],
+        )
+        goal_reads.append(
+            ProjectionGoalRead(
+                agenda_entry_id=entry.id,
+                goal_type=goal_type,
+                pessimistic=ProjectionGoalCaseRead(
+                    margin_cents=evaluation.pessimistic.margin_cents,
+                    passed=evaluation.pessimistic.passed,
+                ),
+                expected=ProjectionGoalCaseRead(
+                    margin_cents=evaluation.expected.margin_cents,
+                    passed=evaluation.expected.passed,
+                ),
+                optimistic=ProjectionGoalCaseRead(
+                    margin_cents=evaluation.optimistic.margin_cents,
+                    passed=evaluation.optimistic.passed,
+                ),
+                rating=evaluation.rating,
+                extra_monthly_saving_cents=evaluation.extra_monthly_saving_cents,
+            )
+        )
+
     return ProjectionRead(
         start_date=start_date,
         end_date=end_date,
@@ -286,6 +429,7 @@ async def get_projection(
             ProjectionPointRead(date=point.date, balance_cents=point.balance_cents)
             for point in unallocated_points
         ],
+        goals=goal_reads,
         excluded=[
             ProjectionExcludedItemRead(
                 item_id=entry.item_id,

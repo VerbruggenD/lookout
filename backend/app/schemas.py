@@ -492,6 +492,25 @@ class ProjectionExcludedItemRead(BaseModel):
     reason: ProjectionExclusionReason
 
 
+class ProjectionGoalCaseRead(BaseModel):
+    """One pessimistic, expected, or optimistic goal result."""
+
+    margin_cents: int | None
+    passed: bool
+
+
+class ProjectionGoalRead(BaseModel):
+    """Evaluation of one agenda goal against the three projection cases."""
+
+    agenda_entry_id: int
+    goal_type: Literal["pot_target", "cash_check", "floor"]
+    pessimistic: ProjectionGoalCaseRead
+    expected: ProjectionGoalCaseRead
+    optimistic: ProjectionGoalCaseRead
+    rating: Literal["On track", "Likely", "At risk", "Off track"]
+    extra_monthly_saving_cents: int
+
+
 class ProjectionRead(BaseModel):
     """A projection result plus the window it was computed for.
 
@@ -510,6 +529,7 @@ class ProjectionRead(BaseModel):
     excluded: list[ProjectionExcludedItemRead]
     pots: list[ProjectionPotRead]
     unallocated_points: list[ProjectionPointRead]
+    goals: list[ProjectionGoalRead]
 
 
 AgendaTitle = Annotated[
