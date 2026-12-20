@@ -3,13 +3,17 @@ import {
   apiFetch,
   createAccount,
   createAccountSnapshot,
+  createAllocationRule,
   createForecastItem,
   createPotAllocation,
   createVirtualAccount,
   deleteAccount,
+  deleteAllocationRule,
   deleteForecastItem,
   fetchAccountBalance,
   fetchAccountSnapshots,
+  fetchAllocationRule,
+  fetchAllocationRules,
   fetchAccounts,
   fetchBalances,
   fetchForecastItems,
@@ -20,6 +24,7 @@ import {
   fetchUsers,
   login,
   updateAccount,
+  updateAllocationRule,
   updateForecastItem,
   updateMe,
   updateVirtualAccount,
@@ -588,5 +593,42 @@ describe("virtual accounts and pot allocations API", () => {
     await expect(createPotAllocation(input)).resolves.toEqual(allocation);
     expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/pot-allocations", expect.objectContaining({ credentials: "include" }));
     expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/pot-allocations", expect.objectContaining({ method: "POST", body: JSON.stringify(input) }));
+  });
+});
+
+describe("allocation rules API", () => {
+  it("lists, reads, creates, replaces, and deletes rules with backend fields intact", async () => {
+    const rule = {
+      id: 21, scenario_id: 4, virtual_account_id: 3, source_item_id: 8,
+      mode: "percent" as const, value: 1250, start_date: "2026-03-01", end_date: "2026-12-31",
+    };
+    const fixedInput = {
+      scenario_id: 4, virtual_account_id: 3, source_item_id: 9,
+      mode: "fixed" as const, value: 12345, start_date: "2026-04-01", end_date: null,
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([rule]), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(rule), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...rule, ...fixedInput }), { status: 201 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(rule), { status: 200 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchAllocationRules()).resolves.toEqual([rule]);
+    await expect(fetchAllocationRule(21)).resolves.toEqual(rule);
+    await expect(createAllocationRule(fixedInput)).resolves.toMatchObject({ mode: "fixed", value: 12345 });
+    await expect(updateAllocationRule(21, rule)).resolves.toEqual(rule);
+    await expect(deleteAllocationRule(21)).resolves.toBeUndefined();
+
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      "/api/allocation-rules", "/api/allocation-rules/21", "/api/allocation-rules",
+      "/api/allocation-rules/21", "/api/allocation-rules/21",
+    ]);
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({
+      method: "POST", body: JSON.stringify(fixedInput),
+    });
+    expect(fetchMock.mock.calls[3][1]).toMatchObject({ method: "PUT", body: JSON.stringify(rule) });
+    expect(fetchMock.mock.calls[4][1]).toMatchObject({ method: "DELETE" });
+    expect(fetchMock.mock.calls[3][1]).toMatchObject({ credentials: "include" });
   });
 });

@@ -61,6 +61,20 @@ export type PotAllocationCreateInput = {
   note?: string | null;
 };
 
+export type AllocationRuleMode = "fixed" | "percent";
+export type AllocationRule = {
+  id: number;
+  scenario_id: number;
+  virtual_account_id: number;
+  source_item_id: number;
+  mode: AllocationRuleMode;
+  /** Cents for fixed rules; basis points for percent rules (10000 = 100%). */
+  value: number;
+  start_date: string;
+  end_date: string | null;
+};
+export type AllocationRuleInput = Omit<AllocationRule, "id">;
+
 export type SnapshotSource = "manual" | "import";
 
 export type Account = {
@@ -343,6 +357,21 @@ export function fetchPotAllocations(): Promise<PotAllocation[]> {
 }
 export function createPotAllocation(input: PotAllocationCreateInput): Promise<PotAllocation> {
   return apiFetch<PotAllocation>("/api/pot-allocations", jsonRequest("POST", input));
+}
+export function fetchAllocationRules(): Promise<AllocationRule[]> {
+  return apiFetch<AllocationRule[]>("/api/allocation-rules");
+}
+export function fetchAllocationRule(id: number): Promise<AllocationRule> {
+  return apiFetch<AllocationRule>(`/api/allocation-rules/${id}`);
+}
+export function createAllocationRule(input: AllocationRuleInput): Promise<AllocationRule> {
+  return apiFetch<AllocationRule>("/api/allocation-rules", jsonRequest("POST", input));
+}
+export function updateAllocationRule(id: number, input: AllocationRuleInput): Promise<AllocationRule> {
+  return apiFetch<AllocationRule>(`/api/allocation-rules/${id}`, jsonRequest("PUT", input));
+}
+export function deleteAllocationRule(id: number): Promise<void> {
+  return apiFetch<void>(`/api/allocation-rules/${id}`, { method: "DELETE" });
 }
 
 export function createAccount(input: AccountCreateInput): Promise<Account> {
