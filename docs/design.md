@@ -224,6 +224,27 @@ Pots are not bank facts, so they get their own tables. They split a real balance
 - Pot balance = sum of its allocations, minus real transactions tagged to the pot, plus planned allocations and tagged expenses in the projection
 - `transactions.virtual_account_id` (nullable): an imported or manual real expense paid from a pot
 
+### Phase 2 starter plans and template ownership
+
+Starter templates create working plans, never invented financial facts. Required
+inputs come from the user: a holiday/trip plan requires a total target, final
+deadline, cadence/interval, and number of saving milestones; a home-cost plan
+requires a fixed monthly savings amount and a payday date. Template previews
+show generated milestones or dated expense items before apply.
+
+Goals belong to virtual savings accounts. A holiday/trip application generates
+evenly spaced cumulative `pot_target` milestones from zero toward the target;
+separate applications may target the same existing pot. A home-cost application
+creates or reuses the pot, adds dated expense forecasts, and may attach a fixed
+allocation rule to an existing recurring source forecast item. Its payday
+`cash_check` goal records a zero-balance assessment for the selected real account.
+
+Every template-created row carries a template key and application ID. Replace
+is allowed only after `replace_confirmed=true` and removes only rows owned by
+that application: virtual account, forecast items, agenda goals, allocation
+rules, and pot allocations. Existing shared/user-created pots and plan rows are
+never removed. Replacement runs in one database transaction where practical.
+
 ### Plan data (forecast): disposable and frequently changing
 
 - `scenarios` (id, name, is\_default, created\_at)

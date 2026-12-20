@@ -550,7 +550,7 @@ class AgendaEntryFields(BaseModel):
     target_kind: Literal["pot", "unallocated"] = "unallocated"
     target_virtual_account_id: int | None = Field(default=None, gt=0)
     target_account_id: int | None = Field(default=None, gt=0)
-    goal_amount_cents: int | None = Field(default=None, gt=0)
+    goal_amount_cents: int | None = Field(default=None, ge=0)
     window_start: dt.date | None = None
     window_end: dt.date | None = None
     priority: int = Field(default=0, ge=0, le=100)

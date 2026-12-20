@@ -245,8 +245,35 @@ export type ProjectionParams = {
   floor_cents?: number;
 };
 
-export type AgendaEntry = { id: number; title: string; date: string; notes: string | null };
-export type AgendaEntryInput = { title: string; date: string; notes?: string | null };
+export type AgendaGoalType = "none" | "pot_target" | "cash_check" | "floor";
+export type AgendaEntry = {
+  id: number;
+  title: string;
+  date: string;
+  notes: string | null;
+  goal_type: AgendaGoalType;
+  target_kind: "pot" | "unallocated";
+  target_virtual_account_id: number | null;
+  target_account_id: number | null;
+  goal_amount_cents: number | null;
+  window_start: string | null;
+  window_end: string | null;
+  priority: number;
+  created_at: string;
+};
+export type AgendaEntryInput = {
+  title: string;
+  date: string;
+  notes?: string | null;
+  goal_type?: AgendaGoalType;
+  target_kind?: "pot" | "unallocated";
+  target_virtual_account_id?: number | null;
+  target_account_id?: number | null;
+  goal_amount_cents?: number | null;
+  window_start?: string | null;
+  window_end?: string | null;
+  priority?: number;
+};
 export function fetchAgendaEntries(params: { from_date?: string; to_date?: string } = {}): Promise<AgendaEntry[]> {
   const query = new URLSearchParams();
   if (params.from_date) query.set("from_date", params.from_date);
@@ -263,7 +290,41 @@ export function deleteAgendaEntry(id: number): Promise<void> {
   return apiFetch<void>(`/api/agenda-entries/${id}`, { method: "DELETE" });
 }
 
-type ValidationDetail = string | Array<{ msg?: string }>;
+export type TemplatePreview = {
+  template_key: "holiday_trip" | "home_cost";
+  application_id: string;
+  backing_account_id: number;
+  virtual_account_id: number | null;
+  pot_name: string;
+  milestones: Array<{ title: string; date: string; goal_type: "pot_target"; goal_amount_cents: number }>;
+  forecast_items: ForecastItemCreateInput[];
+  fixed_monthly_savings_cents: number | null;
+  payday_date: string | null;
+};
+
+export type TemplateApplyResult = {
+  application_id: string;
+  template_key: "holiday_trip" | "home_cost";
+  virtual_account_id: number | null;
+  replaced: boolean;
+  created_virtual_account: boolean;
+  agenda_entry_ids: number[];
+  forecast_item_ids: number[];
+  allocation_rule_ids: number[];
+};
+
+export function previewTemplate(payload: Record<string, unknown>): Promise<TemplatePreview> {
+  return apiFetch<TemplatePreview>("/api/templates/preview", jsonRequest("POST", payload));
+}
+
+export function applyTemplate(payload: Record<string, unknown>): Promise<TemplateApplyResult> {
+  return apiFetch<TemplateApplyResult>("/api/templates/apply", jsonRequest("POST", payload));
+}
+
+type ValidationDetail =
+  | string
+  | Array<{ msg?: string }>
+  | { code?: string; message?: string };
 
 async function throwApiError(response: Response): Promise<never> {
   const body = (await response.json().catch(() => null)) as {
@@ -280,6 +341,9 @@ async function throwApiError(response: Response): Promise<never> {
     if (messages.length > 0) {
       throw new Error(messages.join("; "));
     }
+  }
+  if (detail && typeof detail === "object" && "message" in detail && typeof detail.message === "string") {
+    throw new Error(detail.message);
   }
   throw new Error(`Request failed with status ${response.status}`);
 }

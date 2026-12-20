@@ -18,6 +18,17 @@ def test_plain_entry_defaults_goal_fields() -> None:
     assert entry.priority == 0
 
 
+def test_zero_amount_is_valid_for_payday_cash_check() -> None:
+    entry = AgendaEntryCreate.model_validate(
+        _base(
+            goal_type="cash_check",
+            target_account_id=3,
+            goal_amount_cents=0,
+        )
+    )
+    assert entry.goal_amount_cents == 0
+
+
 @pytest.mark.parametrize("priority", [0, 100])
 def test_priority_boundaries_are_valid(priority: int) -> None:
     assert AgendaEntryCreate.model_validate(_base(priority=priority)).priority == priority

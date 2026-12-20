@@ -18,6 +18,7 @@ from app.routers import (
     forecast_items,
     pot_allocations,
     projection,
+    templates,
     users,
     virtual_accounts,
 )
@@ -65,3 +66,4 @@ app.include_router(agenda_entries.router)
 app.include_router(virtual_accounts.router)
 app.include_router(pot_allocations.router)
 app.include_router(projection.router)
+app.include_router(templates.router)

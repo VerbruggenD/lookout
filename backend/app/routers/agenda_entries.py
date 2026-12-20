@@ -18,7 +18,19 @@ router = APIRouter(prefix="/api/agenda-entries", tags=["agenda-entries"])
 
 # Columns revalidated together after a partial update. Goal fields join this
 # tuple in Phase 2 when pots and goals are added.
-_UPDATABLE_FIELDS = ("title", "date", "notes")
+_UPDATABLE_FIELDS = (
+    "title",
+    "date",
+    "notes",
+    "goal_type",
+    "target_kind",
+    "target_virtual_account_id",
+    "target_account_id",
+    "goal_amount_cents",
+    "window_start",
+    "window_end",
+    "priority",
+)
 
 
 def _not_found() -> HTTPException:
