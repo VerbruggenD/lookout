@@ -1,6 +1,6 @@
 """Pure planned allocation calculations."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 
@@ -46,6 +46,31 @@ class PlannedAllocationRule:
 class AllocationPoint:
     date: date
     balance_cents: int
+
+
+def add_planned_allocations_to_ledger_points(
+    ledger_points: Mapping[int, Sequence[AllocationPoint]],
+    events: Sequence[tuple[int, date, int]],
+) -> dict[int, list[AllocationPoint]]:
+    """Add each (pot id, occurrence date, cents) event to ledger points from that date onward."""
+    deltas: dict[int, dict[date, int]] = {}
+    for pot_id, occurrence_date, amount_cents in events:
+        by_date = deltas.setdefault(pot_id, {})
+        by_date[occurrence_date] = by_date.get(occurrence_date, 0) + amount_cents
+
+    result: dict[int, list[AllocationPoint]] = {}
+    for pot_id, points in ledger_points.items():
+        running_delta = 0
+        pot_events = sorted(deltas.get(pot_id, {}).items())
+        event_index = 0
+        output = []
+        for point in sorted(points, key=lambda point: point.date):
+            while event_index < len(pot_events) and pot_events[event_index][0] <= point.date:
+                running_delta += pot_events[event_index][1]
+                event_index += 1
+            output.append(AllocationPoint(point.date, point.balance_cents + running_delta))
+        result[pot_id] = output
+    return result
 
 
 @dataclass(frozen=True)

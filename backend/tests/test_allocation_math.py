@@ -5,14 +5,29 @@ from datetime import date
 import pytest
 
 from app.allocation_math import (
+    AllocationPoint,
     BackingCashPoint,
     BackingPotPoint,
     BackingPotSeries,
     PlannedAllocationRule,
+    add_planned_allocations_to_ledger_points,
     planned_allocation_cents,
     project_planned_allocations,
     project_unallocated_remainders,
 )
+
+
+def test_add_planned_allocations_to_ledger_points_from_occurrence_onward() -> None:
+    d1, d2, d3, d4 = (date(2026, 1, day) for day in range(1, 5))
+    points = {7: [AllocationPoint(d3, 300), AllocationPoint(d1, 100), AllocationPoint(d2, 200)]}
+    result = add_planned_allocations_to_ledger_points(
+        points, [(7, d2, 25), (7, d4, 50), (7, d2, 5)]
+    )
+    assert result[7] == [
+        AllocationPoint(d1, 100),
+        AllocationPoint(d2, 230),
+        AllocationPoint(d3, 330),
+    ]
 
 
 def test_fixed_inclusive_rule_date_range() -> None:
