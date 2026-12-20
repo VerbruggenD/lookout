@@ -13,6 +13,7 @@ from app.rate_limit import limit_login_router, limiter
 from app.routers import (
     accounts,
     agenda_entries,
+    allocation_rules,
     balances,
     forecast_items,
     pot_allocations,
@@ -58,6 +59,7 @@ app.include_router(users.router)
 # /api/accounts/{account_id}.
 app.include_router(balances.router)
 app.include_router(accounts.router)
+app.include_router(allocation_rules.router)
 app.include_router(forecast_items.router)
 app.include_router(agenda_entries.router)
 app.include_router(virtual_accounts.router)
