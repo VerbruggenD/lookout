@@ -475,9 +475,13 @@ class ProjectionAccountRead(BaseModel):
 
 
 class ProjectionPotRead(BaseModel):
-    """Projected planned balance series for one virtual pot."""
+    """Current ledger balance and projected series for one virtual pot."""
 
     virtual_account_id: int
+    name: str
+    backing_account_id: int
+    backing_account_name: str
+    balance_cents: int
     points: list[ProjectionPointRead]
 
 

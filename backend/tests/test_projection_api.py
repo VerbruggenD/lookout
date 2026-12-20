@@ -415,3 +415,42 @@ def test_deleted_forecast_items_no_longer_affect_the_projection(clean_database: 
             100_000
         }
         assert without_item["excluded"] == []
+
+
+def test_projection_includes_pot_ledger_balance_and_backing_account(clean_database: None) -> None:
+    with TestClient(app) as client:
+        _login_admin(client)
+        backing_id = _create_account(client, "Pot backing")
+        response = client.post(
+            "/api/virtual-accounts",
+            json={
+                "backing_account_id": backing_id,
+                "name": "Rainy day",
+                "kind": "savings",
+            },
+        )
+        assert response.status_code == 201, response.text
+        pot_id = response.json()["id"]
+        for kind, amount in (("allocate", 12_500), ("allocate", 2_500), ("release", 4_000)):
+            allocation = client.post(
+                "/api/pot-allocations",
+                json={
+                    "virtual_account_id": pot_id,
+                    "date": "2026-01-02",
+                    "kind": kind,
+                    "amount_cents": amount,
+                },
+            )
+            assert allocation.status_code == 201, allocation.text
+        body = _projection(client)
+        assert body["pots"] == [
+            {
+                "virtual_account_id": pot_id,
+                "name": "Rainy day",
+                "backing_account_id": backing_id,
+                "backing_account_name": "Pot backing",
+                "balance_cents": 11_000,
+                "points": [],
+            }
+        ]
+        assert body["unallocated_points"] == []

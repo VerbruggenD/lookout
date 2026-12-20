@@ -10,14 +10,14 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.allocation_math import AllocationProjection
 from app.auth import current_user
 from app.balances import derive_current_balance
 from app.db import get_session
-from app.models import Account, ForecastItem, User
+from app.models import Account, ForecastItem, PotAllocation, User, VirtualAccount
 from app.projection import (
     AccountBalance,
     ForecastItemInput,
@@ -84,6 +84,10 @@ def _allocation_projection_reads(
     pots = [
         ProjectionPotRead(
             virtual_account_id=pot.virtual_account_id,
+            name="",
+            backing_account_id=0,
+            backing_account_name="",
+            balance_cents=0,
             points=[
                 ProjectionPointRead(date=point.date, balance_cents=point.balance_cents)
                 for point in pot.points
@@ -145,6 +149,22 @@ async def get_projection(
         ),
     )
 
+    virtual_accounts = list(
+        (await session.scalars(select(VirtualAccount).order_by(VirtualAccount.id))).all()
+    )
+    allocation_amount = case(
+        (PotAllocation.kind == "allocate", PotAllocation.amount_cents),
+        else_=-PotAllocation.amount_cents,
+    )
+    balance_rows = (
+        await session.execute(
+            select(PotAllocation.virtual_account_id, func.sum(allocation_amount)).group_by(
+                PotAllocation.virtual_account_id
+            )
+        )
+    ).all()
+    pot_balances = {pot_id: int(total) for pot_id, total in balance_rows}
+
     return ProjectionRead(
         start_date=start_date,
         end_date=end_date,
@@ -165,7 +185,17 @@ async def get_projection(
         combined_min_balance_cents=result.combined_min_balance_cents,
         combined_min_balance_date=result.combined_min_balance_date,
         combined_first_below_floor_date=result.combined_first_below_floor_date,
-        pots=[],
+        pots=[
+            ProjectionPotRead(
+                virtual_account_id=pot.id,
+                name=pot.name,
+                backing_account_id=pot.backing_account_id,
+                backing_account_name=names[pot.backing_account_id],
+                balance_cents=pot_balances.get(pot.id, 0),
+                points=[],
+            )
+            for pot in virtual_accounts
+        ],
         unallocated_points=[],
         excluded=[
             ProjectionExcludedItemRead(
