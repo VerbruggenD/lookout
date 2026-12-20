@@ -64,3 +64,37 @@ async def create_allocation_rule(
     await session.commit()
     await session.refresh(rule)
     return rule
+
+
+@router.put("/{rule_id}", response_model=AllocationRuleRead)
+async def update_allocation_rule(
+    rule_id: int,
+    payload: AllocationRuleCreate,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _: Annotated[User, Depends(current_user)],
+) -> AllocationRule:
+    rule = await session.get(AllocationRule, rule_id)
+    if rule is None:
+        raise HTTPException(status_code=404, detail="Allocation rule not found")
+    if await session.get(VirtualAccount, payload.virtual_account_id) is None:
+        raise HTTPException(status_code=422, detail="Unknown virtual account")
+    if await session.get(ForecastItem, payload.source_item_id) is None:
+        raise HTTPException(status_code=422, detail="Unknown source forecast item")
+    for field, value in payload.model_dump().items():
+        setattr(rule, field, value)
+    await session.commit()
+    await session.refresh(rule)
+    return rule
+
+
+@router.delete("/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_allocation_rule(
+    rule_id: int,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _: Annotated[User, Depends(current_user)],
+) -> None:
+    rule = await session.get(AllocationRule, rule_id)
+    if rule is None:
+        raise HTTPException(status_code=404, detail="Allocation rule not found")
+    await session.delete(rule)
+    await session.commit()

@@ -110,6 +110,33 @@ def test_authenticated_create_list_read(clean_database: None) -> None:
         row = created.json()
         assert client.get("/api/allocation-rules").json() == [row]
         assert client.get(f"/api/allocation-rules/{row['id']}").json() == row
+        updated = client.put(
+            f"/api/allocation-rules/{row['id']}",
+            json=_payload(virtual_id, source_id, mode="percent", value=5000),
+        )
+        assert updated.status_code == 200
+        assert updated.json()["mode"] == "percent"
+        assert updated.json()["value"] == 5000
+        assert (
+            client.put(
+                f"/api/allocation-rules/{row['id']}", json=_payload(999999, source_id)
+            ).status_code
+            == 422
+        )
+        assert (
+            client.put(
+                f"/api/allocation-rules/{row['id']}", json=_payload(virtual_id, 999999)
+            ).status_code
+            == 422
+        )
+        assert (
+            client.put(
+                "/api/allocation-rules/999999", json=_payload(virtual_id, source_id)
+            ).status_code
+            == 404
+        )
+        assert client.delete(f"/api/allocation-rules/{row['id']}").status_code == 204
+        assert client.delete(f"/api/allocation-rules/{row['id']}").status_code == 404
 
 
 def test_member_can_read_and_create_shared_allocation_rules(clean_database: None) -> None:
