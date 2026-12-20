@@ -88,6 +88,69 @@ export type BalancesResponse = {
   combined_balance_cents: number;
 };
 
+export type ForecastKind = "income" | "expense" | "transfer";
+
+export type RecurrenceFrequency = "weekly" | "monthly" | "yearly";
+
+export type RecurrenceRule = {
+  frequency: RecurrenceFrequency;
+  interval?: number;
+  day_of_month?: number | null;
+};
+
+export type ForecastItem = {
+  id: number;
+  account_id: number;
+  transfer_to_account_id: number | null;
+  kind: ForecastKind;
+  description: string;
+  amount_cents: number;
+  amount_low_cents: number | null;
+  amount_high_cents: number | null;
+  slack_days: number;
+  start_date: string;
+  end_date: string | null;
+  recurrence_rule: RecurrenceRule | null;
+  is_confirmed: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ForecastItemCreateInput = {
+  account_id: number;
+  transfer_to_account_id?: number | null;
+  kind: ForecastKind;
+  description: string;
+  amount_cents: number;
+  amount_low_cents?: number | null;
+  amount_high_cents?: number | null;
+  slack_days?: number;
+  start_date: string;
+  end_date?: string | null;
+  recurrence_rule?: RecurrenceRule | null;
+  is_confirmed?: boolean;
+};
+
+export type ForecastItemUpdateInput = {
+  account_id?: number;
+  transfer_to_account_id?: number | null;
+  kind?: ForecastKind;
+  description?: string;
+  amount_cents?: number;
+  amount_low_cents?: number | null;
+  amount_high_cents?: number | null;
+  slack_days?: number;
+  start_date?: string;
+  end_date?: string | null;
+  recurrence_rule?: RecurrenceRule | null;
+  is_confirmed?: boolean;
+};
+
+export type ForecastItemFilters = {
+  account_id?: number;
+  kind?: ForecastKind;
+};
+
 type ValidationDetail = string | Array<{ msg?: string }>;
 
 async function throwApiError(response: Response): Promise<never> {
@@ -194,6 +257,33 @@ export function createAccountSnapshot(
 
 export function fetchAccountBalance(accountId: number): Promise<AccountBalance> {
   return apiFetch<AccountBalance>(`/api/accounts/${accountId}/balance`);
+}
+
+export function fetchForecastItems(filters: ForecastItemFilters = {}): Promise<ForecastItem[]> {
+  const params = new URLSearchParams();
+  if (filters.account_id !== undefined) {
+    params.set("account_id", String(filters.account_id));
+  }
+  if (filters.kind !== undefined) {
+    params.set("kind", filters.kind);
+  }
+  const query = params.toString();
+  return apiFetch<ForecastItem[]>(`/api/forecast-items${query ? `?${query}` : ""}`);
+}
+
+export function createForecastItem(input: ForecastItemCreateInput): Promise<ForecastItem> {
+  return apiFetch<ForecastItem>("/api/forecast-items", jsonRequest("POST", input));
+}
+
+export function updateForecastItem(
+  id: number,
+  input: ForecastItemUpdateInput,
+): Promise<ForecastItem> {
+  return apiFetch<ForecastItem>(`/api/forecast-items/${id}`, jsonRequest("PATCH", input));
+}
+
+export function deleteForecastItem(id: number): Promise<void> {
+  return apiFetch<void>(`/api/forecast-items/${id}`, { method: "DELETE" });
 }
 
 export async function login(email: string, password: string): Promise<void> {

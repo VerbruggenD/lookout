@@ -3,14 +3,18 @@ import {
   apiFetch,
   createAccount,
   createAccountSnapshot,
+  createForecastItem,
   deleteAccount,
+  deleteForecastItem,
   fetchAccountBalance,
   fetchAccountSnapshots,
   fetchAccounts,
   fetchBalances,
+  fetchForecastItems,
   fetchUsers,
   login,
   updateAccount,
+  updateForecastItem,
   updateMe,
 } from "@/lib/api";
 
@@ -314,5 +318,136 @@ describe("balances and snapshots API", () => {
     await expect(
       createAccount({ name: "Main", type: "checking", iban: "bad" }),
     ).rejects.toThrow("Value error, IBAN must be 15 to 34 letters and digits");
+  });
+});
+
+describe("forecast items API", () => {
+  const item = {
+    id: 7,
+    account_id: 1,
+    transfer_to_account_id: null,
+    kind: "income" as const,
+    description: "Salary",
+    amount_cents: 250000,
+    amount_low_cents: null,
+    amount_high_cents: null,
+    slack_days: 0,
+    start_date: "2026-01-01",
+    end_date: null,
+    recurrence_rule: { frequency: "monthly" as const, interval: 1, day_of_month: 25 },
+    is_confirmed: false,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+
+  it("lists forecast items with and without query filters", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([item]), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify([]), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify([]), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchForecastItems()).resolves.toEqual([item]);
+    await expect(fetchForecastItems({ account_id: 3 })).resolves.toEqual([]);
+    await expect(fetchForecastItems({ account_id: 3, kind: "expense" })).resolves.toEqual([]);
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/forecast-items",
+      expect.objectContaining({ credentials: "include" }),
+    );
+    expect(fetchMock.mock.calls[0][1]).not.toHaveProperty("method");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/forecast-items?account_id=3",
+      expect.objectContaining({ credentials: "include" }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/forecast-items?account_id=3&kind=expense",
+      expect.objectContaining({ credentials: "include" }),
+    );
+  });
+
+  it("creates, updates and deletes forecast items", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(item), { status: 201 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ...item, description: "Raised salary" }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const createInput = {
+      account_id: 1,
+      kind: "income" as const,
+      description: "Salary",
+      amount_cents: 250000,
+      start_date: "2026-01-01",
+      recurrence_rule: { frequency: "monthly" as const, interval: 1, day_of_month: 25 },
+    };
+    await expect(createForecastItem(createInput)).resolves.toMatchObject({ id: 7 });
+    await expect(
+      updateForecastItem(7, { description: "Raised salary", amount_cents: 300000 }),
+    ).resolves.toMatchObject({ description: "Raised salary" });
+    await expect(deleteForecastItem(7)).resolves.toBeUndefined();
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/forecast-items",
+      expect.objectContaining({
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(createInput),
+      }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/forecast-items/7",
+      expect.objectContaining({
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ description: "Raised salary", amount_cents: 300000 }),
+      }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/forecast-items/7",
+      expect.objectContaining({ method: "DELETE", credentials: "include" }),
+    );
+  });
+
+  it("surfaces forecast item error details", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ detail: "Forecast item not found" }), { status: 404 }),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              detail: [{ msg: "Value error, transfer_to_account_id is required for transfers" }],
+            }),
+            { status: 422 },
+          ),
+        ),
+    );
+
+    await expect(deleteForecastItem(99)).rejects.toThrow("Forecast item not found");
+    await expect(
+      createForecastItem({
+        account_id: 1,
+        kind: "transfer",
+        description: "To savings",
+        amount_cents: 1000,
+        start_date: "2026-01-01",
+      }),
+    ).rejects.toThrow("Value error, transfer_to_account_id is required for transfers");
   });
 });
