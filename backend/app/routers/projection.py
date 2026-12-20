@@ -103,6 +103,8 @@ def _to_engine_item(item: ForecastItem) -> ForecastItemInput:
         end_date=item.end_date,
         recurrence_rule=recurrence_rule,
         is_confirmed=item.is_confirmed,
+        amount_low_cents=item.amount_low_cents,
+        amount_high_cents=item.amount_high_cents,
     )
 
 

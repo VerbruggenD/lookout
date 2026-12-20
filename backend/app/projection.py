@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import calendar
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from enum import StrEnum
 
@@ -19,6 +19,14 @@ class ForecastKind(StrEnum):
     INCOME = "income"
     EXPENSE = "expense"
     TRANSFER = "transfer"
+
+
+class ForecastAmountCase(StrEnum):
+    """A forecast amount scenario."""
+
+    EXPECTED = "expected"
+    PESSIMISTIC = "pessimistic"
+    OPTIMISTIC = "optimistic"
 
 
 class RecurrenceFrequency(StrEnum):
@@ -75,6 +83,8 @@ class ForecastItemInput:
     end_date: date | None = None
     recurrence_rule: RecurrenceRuleInput | None = None
     is_confirmed: bool = False
+    amount_low_cents: int | None = None
+    amount_high_cents: int | None = None
 
 
 @dataclass(frozen=True)
@@ -133,6 +143,32 @@ class IncomeOccurrence:
     item_id: int
     date: date
     amount_cents: int
+
+
+def apply_forecast_amount_case(
+    items: Sequence[ForecastItemInput],
+    case: ForecastAmountCase,
+) -> list[ForecastItemInput]:
+    """Return copied forecast items with amounts adjusted for a scenario.
+
+    Missing bounds fall back to the entered amount, and transfers are unchanged.
+    The current projection input has no ``slack_days``; ``is_confirmed`` is
+    preserved but does not affect scenario amounts.
+    """
+    amount_case = ForecastAmountCase(case)
+    transformed: list[ForecastItemInput] = []
+    for item in items:
+        amount = item.amount_cents
+        if amount_case is not ForecastAmountCase.EXPECTED:
+            kind = ForecastKind(item.kind)
+            if kind is not ForecastKind.TRANSFER:
+                use_low = (kind is ForecastKind.INCOME) == (
+                    amount_case is ForecastAmountCase.PESSIMISTIC
+                )
+                bound = item.amount_low_cents if use_low else item.amount_high_cents
+                amount = item.amount_cents if bound is None else bound
+        transformed.append(replace(item, amount_cents=amount))
+    return transformed
 
 
 def expand_income_occurrences(

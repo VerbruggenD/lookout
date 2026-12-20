@@ -9,6 +9,7 @@ from app.projection import (
     AccountBalance,
     ExcludedItem,
     ExclusionReason,
+    ForecastAmountCase,
     ForecastItemInput,
     ForecastKind,
     Granularity,
@@ -17,6 +18,7 @@ from app.projection import (
     ProjectionWindow,
     RecurrenceFrequency,
     RecurrenceRuleInput,
+    apply_forecast_amount_case,
     expand_income_occurrences,
     expand_occurrences,
     project_balances,
@@ -34,6 +36,8 @@ def _item(
     recurrence_rule: RecurrenceRuleInput | None = None,
     transfer_to_account_id: int | None = None,
     is_confirmed: bool = False,
+    amount_low_cents: int | None = None,
+    amount_high_cents: int | None = None,
 ) -> ForecastItemInput:
     return ForecastItemInput(
         id=item_id,
@@ -45,6 +49,8 @@ def _item(
         recurrence_rule=recurrence_rule,
         transfer_to_account_id=transfer_to_account_id,
         is_confirmed=is_confirmed,
+        amount_low_cents=amount_low_cents,
+        amount_high_cents=amount_high_cents,
     )
 
 
@@ -73,6 +79,98 @@ def _expand(
     )
     item = _item(start_date=start_date, end_date=end_date, recurrence_rule=rule)
     return expand_occurrences(item, window_start, window_end)
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_amounts"),
+    [
+        (ForecastAmountCase.EXPECTED, (1000, 1000, 1000)),
+        (ForecastAmountCase.PESSIMISTIC, (800, 1200, 1000)),
+        (ForecastAmountCase.OPTIMISTIC, (1200, 800, 1000)),
+    ],
+)
+def test_forecast_amount_cases_adjust_income_and_expense_but_not_transfers(
+    case: ForecastAmountCase,
+    expected_amounts: tuple[int, int, int],
+) -> None:
+    items = [
+        _item(
+            1,
+            kind=ForecastKind.INCOME,
+            amount_cents=1000,
+            amount_low_cents=800,
+            amount_high_cents=1200,
+        ),
+        _item(
+            2,
+            kind=ForecastKind.EXPENSE,
+            amount_cents=1000,
+            amount_low_cents=800,
+            amount_high_cents=1200,
+        ),
+        _item(
+            3,
+            kind=ForecastKind.TRANSFER,
+            amount_cents=1000,
+            amount_low_cents=800,
+            amount_high_cents=1200,
+            transfer_to_account_id=2,
+        ),
+    ]
+
+    transformed = apply_forecast_amount_case(items, case)
+
+    assert tuple(item.amount_cents for item in transformed) == expected_amounts
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_amounts"),
+    [
+        (ForecastAmountCase.EXPECTED, (1000, 1000)),
+        (ForecastAmountCase.PESSIMISTIC, (1000, 1000)),
+        (ForecastAmountCase.OPTIMISTIC, (1200, 800)),
+    ],
+)
+def test_forecast_amount_cases_fall_back_to_entered_amount_for_missing_bounds(
+    case: ForecastAmountCase,
+    expected_amounts: tuple[int, int],
+) -> None:
+    items = [
+        _item(1, kind=ForecastKind.INCOME, amount_cents=1000, amount_high_cents=1200),
+        _item(2, kind=ForecastKind.EXPENSE, amount_cents=1000, amount_low_cents=800),
+    ]
+
+    transformed = apply_forecast_amount_case(items, case)
+
+    assert tuple(item.amount_cents for item in transformed) == expected_amounts
+
+
+def test_forecast_amount_case_is_immutable_and_preserves_other_fields() -> None:
+    item = _item(
+        kind=ForecastKind.INCOME,
+        amount_cents=1000,
+        start_date=date(2026, 2, 1),
+        end_date=date(2026, 3, 1),
+        recurrence_rule=RecurrenceRuleInput(RecurrenceFrequency.MONTHLY),
+        is_confirmed=True,
+        amount_low_cents=800,
+        amount_high_cents=1200,
+    )
+
+    transformed = apply_forecast_amount_case([item], ForecastAmountCase.PESSIMISTIC)
+
+    assert transformed[0] == _item(
+        kind=ForecastKind.INCOME,
+        amount_cents=800,
+        start_date=date(2026, 2, 1),
+        end_date=date(2026, 3, 1),
+        recurrence_rule=RecurrenceRuleInput(RecurrenceFrequency.MONTHLY),
+        is_confirmed=True,
+        amount_low_cents=800,
+        amount_high_cents=1200,
+    )
+    assert transformed[0] is not item
+    assert item.amount_cents == 1000
 
 
 def test_one_off_occurrence_respects_item_start_and_window() -> None:
