@@ -239,22 +239,52 @@ class ForecastItem(Base):
 
 
 class AgendaEntry(Base):
-    """A dated marker on the shared planner timeline.
-
-    Phase 1 stores plain dated markers (such as "loan approved" or "akte
-    signed"). Goal fields from the design's ``agenda_entries`` -- ``goal_type``,
-    ``goal_amount_cents``, target pot/account, window start/end, and priority --
-    are deferred to Phase 2, once pots and goals exist, and are intentionally
-    omitted here.
-    """
+    """A dated marker or goal on the shared planner timeline."""
 
     __tablename__ = "agenda_entries"
-    __table_args__ = (CheckConstraint("length(trim(title)) > 0", name="title_not_empty"),)
+    __table_args__ = (
+        CheckConstraint("length(trim(title)) > 0", name="title_not_empty"),
+        CheckConstraint(
+            "goal_type IN ('none', 'pot_target', 'cash_check', 'floor')", name="goal_type"
+        ),
+        CheckConstraint(
+            "goal_amount_cents IS NULL OR goal_amount_cents > 0", name="goal_amount_positive"
+        ),
+        CheckConstraint("priority >= 0 AND priority <= 100", name="priority_range"),
+        CheckConstraint(
+            "window_start IS NULL OR window_end IS NULL OR window_start <= window_end",
+            name="window_order",
+        ),
+        CheckConstraint(
+            "(goal_type = 'none' AND target_virtual_account_id IS NULL "
+            "AND target_account_id IS NULL AND goal_amount_cents IS NULL) OR "
+            "(goal_type = 'pot_target' AND target_virtual_account_id IS NOT NULL "
+            "AND target_account_id IS NULL AND goal_amount_cents IS NOT NULL) OR "
+            "(goal_type IN ('cash_check', 'floor') AND target_virtual_account_id IS NULL "
+            "AND target_account_id IS NOT NULL AND goal_amount_cents IS NOT NULL)",
+            name="goal_fields",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     date: Mapped[dt.date] = mapped_column(Date, nullable=False, index=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    goal_type: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="none", server_default=text("'none'")
+    )
+    target_virtual_account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("virtual_accounts.id", ondelete="RESTRICT"), nullable=True
+    )
+    target_account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("accounts.id", ondelete="RESTRICT"), nullable=True
+    )
+    goal_amount_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    window_start: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    window_end: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    priority: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

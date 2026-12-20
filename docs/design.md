@@ -229,7 +229,7 @@ Pots are not bank facts, so they get their own tables. They split a real balance
 - `forecast_overrides` (id, item\_id, occurrence\_date, action: skip | move | change, new\_date, new\_amount\_cents)
 - `forecast_matches` (id, item\_id, occurrence\_date, transaction\_id): the **only** link between plan and reality
 - `allocation_rules` (id, scenario\_id, virtual\_account\_id, source\_item\_id, mode: fixed | percent, value, start\_date, end\_date): planned money flowing into a pot, e.g. 10% of each salary. For `fixed`, `value` is a positive integer number of cents. For `percent`, it is a positive integer number of basis points from 1 to 10000 (10000 = 100.00%).
-- `agenda_entries` (id, scenario\_id, title, date, notes, goal\_type: none | pot\_target | cash\_check | floor, target\_virtual\_account\_id, target\_account\_id, goal\_amount\_cents, window\_start, window\_end, priority)
+- `agenda_entries` (id, scenario\_id, title, date, notes, goal\_type: none | pot\_target | cash\_check | floor, target\_virtual\_account\_id, target\_account\_id, goal\_amount\_cents, window\_start, window\_end, priority): priority defaults to 0 and is bounded to 0..100; higher integers are evaluated and shown first.
 
 Because forecast tables never reference ledger tables except through `forecast_matches`, you can wipe or duplicate a scenario at will without touching real data.
 

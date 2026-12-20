@@ -500,17 +500,48 @@ AgendaTitle = Annotated[
 
 
 class AgendaEntryFields(BaseModel):
-    """Fields shared by create and the merged validation of an update.
-
-    Phase 1 agenda entries are plain dated markers; goal fields are deferred to
-    Phase 2. Unknown fields are rejected.
-    """
+    """Fields shared by create and merged update validation."""
 
     model_config = ConfigDict(extra="forbid")
 
     title: AgendaTitle
     date: dt.date
     notes: str | None = None
+    goal_type: Literal["none", "pot_target", "cash_check", "floor"] = "none"
+    target_virtual_account_id: int | None = Field(default=None, gt=0)
+    target_account_id: int | None = Field(default=None, gt=0)
+    goal_amount_cents: int | None = Field(default=None, gt=0)
+    window_start: dt.date | None = None
+    window_end: dt.date | None = None
+    priority: int = Field(default=0, ge=0, le=100)
+
+    @model_validator(mode="after")
+    def validate_goal(self) -> "AgendaEntryFields":
+        if self.window_start and self.window_end and self.window_start > self.window_end:
+            raise ValueError("window_start must be on or before window_end")
+        valid = (
+            (
+                self.goal_type == "none"
+                and self.target_virtual_account_id is None
+                and self.target_account_id is None
+                and self.goal_amount_cents is None
+            )
+            or (
+                self.goal_type == "pot_target"
+                and self.target_virtual_account_id is not None
+                and self.target_account_id is None
+                and self.goal_amount_cents is not None
+            )
+            or (
+                self.goal_type in ("cash_check", "floor")
+                and self.target_virtual_account_id is None
+                and self.target_account_id is not None
+                and self.goal_amount_cents is not None
+            )
+        )
+        if not valid:
+            raise ValueError("goal fields do not match goal_type")
+        return self
 
 
 class AgendaEntryCreate(AgendaEntryFields):
@@ -530,6 +561,13 @@ class AgendaEntryUpdate(BaseModel):
     title: AgendaTitle | None = None
     date: dt.date | None = None
     notes: str | None = None
+    goal_type: Literal["none", "pot_target", "cash_check", "floor"] | None = None
+    target_virtual_account_id: int | None = None
+    target_account_id: int | None = None
+    goal_amount_cents: int | None = None
+    window_start: dt.date | None = None
+    window_end: dt.date | None = None
+    priority: int | None = Field(default=None, ge=0, le=100)
 
     @field_validator("title", "date", mode="before")
     @classmethod
@@ -548,4 +586,11 @@ class AgendaEntryRead(BaseModel):
     title: str
     date: dt.date
     notes: str | None
+    goal_type: str
+    target_virtual_account_id: int | None
+    target_account_id: int | None
+    goal_amount_cents: int | None
+    window_start: dt.date | None
+    window_end: dt.date | None
+    priority: int
     created_at: datetime
