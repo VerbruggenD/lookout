@@ -134,7 +134,7 @@ class BalanceSnapshot(Base):
         nullable=False,
         index=True,
     )
-    as_of_date: Mapped[date] = mapped_column(Date, nullable=False)
+    as_of_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
     balance_cents: Mapped[int] = mapped_column(Integer, nullable=False)
     source: Mapped[str] = mapped_column(
         String(20),
@@ -216,7 +216,7 @@ class ForecastItem(Base):
         server_default=text("0"),
         nullable=False,
     )
-    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    start_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     recurrence_rule: Mapped[dict[str, object] | None] = mapped_column(JSONB, nullable=True)
     is_confirmed: Mapped[bool] = mapped_column(
@@ -259,4 +259,26 @@ class AgendaEntry(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         nullable=False,
+    )
+
+
+class PotAllocation(Base):
+    """Immutable record of money allocated to or released from a pot."""
+
+    __tablename__ = "pot_allocations"
+    __table_args__ = (
+        CheckConstraint("amount_cents > 0", name="amount_positive"),
+        CheckConstraint("kind IN ('allocate', 'release')", name="kind"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    virtual_account_id: Mapped[int] = mapped_column(
+        ForeignKey("virtual_accounts.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    date: Mapped[dt.date] = mapped_column(Date, nullable=False)
+    amount_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
     )
