@@ -1,0 +1,44 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import PotsPage from "./(app)/pots/page";
+import * as api from "@/lib/api";
+
+vi.mock("@/components/require-auth", () => ({ RequireAuth: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return { ...actual, fetchAccounts: vi.fn(), fetchVirtualAccounts: vi.fn(), fetchPotAllocations: vi.fn(), fetchVirtualAccountBalance: vi.fn(), createVirtualAccount: vi.fn(), updateVirtualAccount: vi.fn(), createPotAllocation: vi.fn(), deleteVirtualAccount: vi.fn() };
+});
+
+const account = { id: 1, name: "Checking", type: "checking" as const, iban: "BE00", currency: "EUR", is_active: true, created_at: "2026-01-01" };
+const pot = { id: 2, backing_account_id: 1, name: "Holiday", kind: "savings" as const, is_active: true, created_at: "2026-01-01" };
+afterEach(cleanup);
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(api.fetchAccounts).mockResolvedValue([account]);
+  vi.mocked(api.fetchVirtualAccounts).mockResolvedValue([pot]);
+  vi.mocked(api.fetchPotAllocations).mockResolvedValue([]);
+  vi.mocked(api.fetchVirtualAccountBalance).mockResolvedValue({ balance_cents: 5000 });
+  vi.mocked(api.createVirtualAccount).mockResolvedValue(pot);
+  vi.mocked(api.updateVirtualAccount).mockResolvedValue(pot);
+  vi.mocked(api.createPotAllocation).mockResolvedValue({ id: 3, virtual_account_id: 2, date: "2026-01-01", amount_cents: 100, kind: "allocate", note: null, created_at: "2026-01-01" });
+  vi.mocked(api.deleteVirtualAccount).mockResolvedValue();
+});
+async function loaded() { render(<PotsPage />); await screen.findByRole("heading", { name: "Holiday" }); }
+
+describe("pots page", () => {
+  it("clears create form after successful mutation", async () => {
+    await loaded(); fireEvent.change(screen.getByLabelText("Pot name"), { target: { value: "Trip" } }); fireEvent.change(screen.getByLabelText("Backing account"), { target: { value: "1" } }); fireEvent.click(screen.getByRole("button", { name: "Create pot" }));
+    await waitFor(() => expect(api.createVirtualAccount).toHaveBeenCalled());
+    await waitFor(() => expect((screen.getByLabelText("Pot name") as HTMLInputElement).value).toBe(""));
+  });
+  it("preserves edit form values and editing mode after failed mutation", async () => {
+    vi.mocked(api.updateVirtualAccount).mockRejectedValueOnce(new Error("Save failed")); await loaded(); fireEvent.click(screen.getByRole("button", { name: "Edit" })); fireEvent.change(screen.getByLabelText("Pot name"), { target: { value: "Changed" } }); fireEvent.click(screen.getByRole("button", { name: "Save pot" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Save failed"); expect((screen.getByLabelText("Pot name") as HTMLInputElement).value).toBe("Changed"); expect(screen.getByRole("button", { name: "Save pot" })).toBeTruthy();
+  });
+  it("shows unavailable when balance request fails", async () => {
+    vi.mocked(api.fetchVirtualAccountBalance).mockRejectedValueOnce(new Error("Offline")); await loaded(); expect(screen.getByText("Balance unavailable")).toBeTruthy();
+  });
+  it("asks before deleting and only deletes on confirmation", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false); await loaded(); fireEvent.click(screen.getByRole("button", { name: "Delete" })); expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Holiday")); expect(api.deleteVirtualAccount).not.toHaveBeenCalled(); confirm.mockReturnValue(true); fireEvent.click(screen.getByRole("button", { name: "Delete" })); await waitFor(() => expect(api.deleteVirtualAccount).toHaveBeenCalledWith(2)); confirm.mockRestore();
+  });
+});
