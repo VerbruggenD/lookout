@@ -86,6 +86,22 @@ def test_rule_window_excludes_outside_occurrence() -> None:
     assert result.unallocated[0].balance_cents == 1000
 
 
+def test_multiple_rules_expose_overallocation_as_negative_unallocated() -> None:
+    d = date(2026, 1, 4)
+    result = project_planned_allocations(
+        initial_unallocated_cents=0,
+        initial_pot_balances={},
+        income_occurrences=[(1, d, 1_000)],
+        rules=[
+            PlannedAllocationRule(1, 9, "fixed", 700, d),
+            PlannedAllocationRule(1, 10, "fixed", 600, d),
+        ],
+        dates=[d],
+    )
+    # Negative remainder flags planned allocations exceeding the source income.
+    assert result.unallocated[0].balance_cents == -300
+
+
 def test_invalid_mode_raises_for_eligible_occurrence() -> None:
     with pytest.raises(ValueError, match="Unsupported allocation mode"):
         planned_allocation_cents(

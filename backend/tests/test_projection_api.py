@@ -338,6 +338,7 @@ def test_account_without_snapshot_is_excluded(clean_database: None) -> None:
         assert [entry["account_id"] for entry in body["accounts"]] == [known_id]
         assert body["excluded"] == [{"item_id": item["id"], "reason": "account_balance_unknown"}]
         assert {point["balance_cents"] for point in body["combined_points"]} == {100_000}
+        assert {point["balance_cents"] for point in body["unallocated_points"]} == {100_000}
 
 
 def test_weekly_granularity_samples_every_seven_days_and_the_final_day(
@@ -463,3 +464,100 @@ def test_projection_includes_pot_ledger_balance_and_backing_account(clean_databa
             }
         ]
         assert body["unallocated_points"] == []
+
+
+def test_projection_unallocated_conserves_cash_after_actual_and_planned_allocations(
+    clean_database: None,
+) -> None:
+    with TestClient(app) as client:
+        _login_admin(client)
+        account_id = _create_account(client)
+        _post_snapshot(client, account_id, "2026-01-01", 100_000)
+        item = _post_item(
+            client,
+            account_id,
+            amount_cents=1_003,
+            start_date="2026-01-05",
+        )
+        pot_response = client.post(
+            "/api/virtual-accounts",
+            json={"backing_account_id": account_id, "name": "Reserve", "kind": "savings"},
+        )
+        assert pot_response.status_code == 201, pot_response.text
+        pot_id = pot_response.json()["id"]
+        allocation = client.post(
+            "/api/pot-allocations",
+            json={
+                "virtual_account_id": pot_id,
+                "date": "2026-01-01",
+                "kind": "allocate",
+                "amount_cents": 12_345,
+            },
+        )
+        assert allocation.status_code == 201, allocation.text
+        rule = client.post(
+            "/api/allocation-rules",
+            json={
+                "scenario_id": 1,
+                "virtual_account_id": pot_id,
+                "source_item_id": item["id"],
+                "mode": "fixed",
+                "value": 2_007,
+                "start_date": "2026-01-01",
+            },
+        )
+        assert rule.status_code == 201, rule.text
+
+        body = _projection(client, end_date="2026-01-08")
+        cash_by_date = _points_by_date(body["accounts"][0])
+        pot_by_date = _points_by_date(body["pots"][0])
+        unallocated_by_date = {
+            point["date"]: point["balance_cents"] for point in body["unallocated_points"]
+        }
+        assert cash_by_date["2026-01-05"] == 101_003
+        assert pot_by_date["2026-01-01"] == 12_345
+        assert pot_by_date["2026-01-05"] == 14_352
+        assert unallocated_by_date["2026-01-01"] == 87_655
+        assert unallocated_by_date["2026-01-05"] == 86_651
+        assert all(
+            unallocated_by_date[day] + pot_by_date[day] == cash
+            for day, cash in cash_by_date.items()
+        )
+
+
+def test_projection_applies_recurring_source_rule_at_each_occurrence(clean_database: None) -> None:
+    with TestClient(app) as client:
+        _login_admin(client)
+        account_id = _create_account(client)
+        item = _post_item(
+            client,
+            account_id,
+            amount_cents=10_000,
+            recurrence_rule={"frequency": "monthly", "day_of_month": 5},
+        )
+        pot_response = client.post(
+            "/api/virtual-accounts",
+            json={"backing_account_id": account_id, "name": "Monthly savings", "kind": "savings"},
+        )
+        assert pot_response.status_code == 201, pot_response.text
+        pot_id = pot_response.json()["id"]
+        rule = client.post(
+            "/api/allocation-rules",
+            json={
+                "scenario_id": 1,
+                "virtual_account_id": pot_id,
+                "source_item_id": item["id"],
+                "mode": "fixed",
+                "value": 2_000,
+                "start_date": "2026-01-01",
+            },
+        )
+        assert rule.status_code == 201, rule.text
+
+        body = _projection(client, end_date="2026-03-31")
+        points = _points_by_date(body["pots"][0])
+        assert [points[day] for day in ("2026-01-05", "2026-02-05", "2026-03-05")] == [
+            2_000,
+            4_000,
+            6_000,
+        ]

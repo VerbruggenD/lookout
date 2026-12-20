@@ -13,7 +13,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.allocation_math import AllocationProjection
+from app.allocation_math import (
+    AllocationPoint,
+    AllocationProjection,
+    BackingCashPoint,
+    BackingPotPoint,
+    BackingPotSeries,
+    add_planned_allocations_to_ledger_points,
+    planned_allocation_cents,
+    project_unallocated_remainders,
+)
 from app.auth import current_user
 from app.balances import derive_current_balance
 from app.db import get_session
@@ -29,6 +38,7 @@ from app.projection import (
     RecurrenceRuleInput,
     project_balances,
 )
+from app.projection_allocation_adapter import prepare_allocation_inputs
 from app.schemas import (
     ProjectionAccountRead,
     ProjectionExcludedItemRead,
@@ -41,6 +51,30 @@ from app.schemas import (
 )
 
 router = APIRouter(prefix="/api/projection", tags=["projection"])
+
+
+def _allocation_projection_reads(
+    allocation: AllocationProjection,
+) -> tuple[list[ProjectionPotRead], list[ProjectionPointRead]]:
+    pots = [
+        ProjectionPotRead(
+            virtual_account_id=pot.virtual_account_id,
+            name="",
+            backing_account_id=0,
+            backing_account_name="",
+            balance_cents=0,
+            points=[
+                ProjectionPointRead(date=point.date, balance_cents=point.balance_cents)
+                for point in pot.points
+            ],
+        )
+        for pot in allocation.pots
+    ]
+    return pots, [
+        ProjectionPointRead(date=point.date, balance_cents=point.balance_cents)
+        for point in allocation.unallocated
+    ]
+
 
 # Cap the requested window at ten years (3660 days between start and end, i.e.
 # at most 3661 daily points). Larger requests are rejected rather than
@@ -76,30 +110,6 @@ def _to_point_reads(points: Sequence[ProjectionPoint]) -> list[ProjectionPointRe
     return [
         ProjectionPointRead(date=point.date, balance_cents=point.balance_cents) for point in points
     ]
-
-
-def _allocation_projection_reads(
-    allocation: AllocationProjection,
-) -> tuple[list[ProjectionPotRead], list[ProjectionPointRead]]:
-    pots = [
-        ProjectionPotRead(
-            virtual_account_id=pot.virtual_account_id,
-            name="",
-            backing_account_id=0,
-            backing_account_name="",
-            balance_cents=0,
-            points=[
-                ProjectionPointRead(date=point.date, balance_cents=point.balance_cents)
-                for point in pot.points
-            ],
-        )
-        for pot in allocation.pots
-    ]
-    unallocated = [
-        ProjectionPointRead(date=point.date, balance_cents=point.balance_cents)
-        for point in allocation.unallocated
-    ]
-    return pots, unallocated
 
 
 @router.get("", response_model=ProjectionRead)
@@ -183,6 +193,62 @@ async def get_projection(
             points.append(ProjectionPointRead(date=account_point.date, balance_cents=balance))
         pot_points[pot.id] = points
 
+    prepared = await prepare_allocation_inputs(
+        session, [_to_engine_item(item) for item in items], start_date, end_date
+    )
+    occurrences_by_item: dict[int, list] = {}
+    for occurrence in prepared.income_occurrences:
+        occurrences_by_item.setdefault(occurrence.item_id, []).append(occurrence)
+    allocation_events: list[tuple[int, date, int]] = []
+    source_items = {item.id: item for item in items}
+    for rule in prepared.rules:
+        item = source_items.get(rule.source_item_id)
+        if item is None:
+            continue
+        for occurrence in occurrences_by_item.get(rule.source_item_id, []):
+            amount = planned_allocation_cents(
+                income_cents=occurrence.amount_cents,
+                occurrence_date=occurrence.date,
+                source_kind=item.kind,
+                mode=rule.mode,
+                value=rule.value,
+                start_date=rule.start_date,
+                end_date=rule.end_date,
+            )
+            if amount is not None:
+                allocation_events.append((rule.virtual_account_id, occurrence.date, amount))
+    adjusted = add_planned_allocations_to_ledger_points(
+        {
+            pot_id: [AllocationPoint(point.date, point.balance_cents) for point in points]
+            for pot_id, points in pot_points.items()
+        },
+        allocation_events,
+    )
+    pot_points = {
+        pot_id: [
+            ProjectionPointRead(date=point.date, balance_cents=point.balance_cents)
+            for point in points
+        ]
+        for pot_id, points in adjusted.items()
+    }
+    unallocated_points = project_unallocated_remainders(
+        backing_cash_points=[
+            BackingCashPoint(point.date, account.account_id, point.balance_cents)
+            for account in result.accounts
+            for point in account.points
+        ],
+        pot_series=[
+            BackingPotSeries(
+                virtual_account_id=pot.id,
+                backing_account_id=pot.backing_account_id,
+                points=[
+                    BackingPotPoint(point.date, point.balance_cents) for point in pot_points[pot.id]
+                ],
+            )
+            for pot in virtual_accounts
+        ],
+    )
+
     return ProjectionRead(
         start_date=start_date,
         end_date=end_date,
@@ -214,7 +280,10 @@ async def get_projection(
             )
             for pot in virtual_accounts
         ],
-        unallocated_points=[],
+        unallocated_points=[
+            ProjectionPointRead(date=point.date, balance_cents=point.balance_cents)
+            for point in unallocated_points
+        ],
         excluded=[
             ProjectionExcludedItemRead(
                 item_id=entry.item_id,

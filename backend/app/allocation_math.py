@@ -156,7 +156,7 @@ def project_planned_allocations(
     """Project earmarked and unallocated balances while preserving combined cash.
 
     Income occurrences are (source item id, date, cents). Rule windows are inclusive.
-    Multiple rules for an occurrence are applied in input order and capped at remaining income.
+    Multiple rules apply independently. A negative unallocated remainder exposes over-allocation.
     """
     balances = dict(initial_pot_balances)
     for rule in rules:
@@ -165,7 +165,7 @@ def project_planned_allocations(
     pot_deltas: dict[date, dict[int, int]] = {}
     unallocated_deltas: dict[date, int] = {}
     for item_id, when, income in income_occurrences:
-        remaining = income
+        allocated = 0
         for rule in rules:
             if rule.source_item_id != item_id:
                 continue
@@ -179,13 +179,12 @@ def project_planned_allocations(
                 end_date=rule.end_date,
             )
             if amount is not None:
-                amount = min(max(amount, 0), remaining)
-                remaining -= amount
+                allocated += amount
                 daily_deltas = pot_deltas.setdefault(when, {})
                 daily_deltas[rule.virtual_account_id] = (
                     daily_deltas.get(rule.virtual_account_id, 0) + amount
                 )
-        unallocated_deltas[when] = unallocated_deltas.get(when, 0) + remaining
+        unallocated_deltas[when] = unallocated_deltas.get(when, 0) + income - allocated
     pot_series = []
     for pot_id, balance in sorted(balances.items()):
         points = []
