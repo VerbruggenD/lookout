@@ -282,3 +282,29 @@ class PotAllocation(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class AllocationRule(Base):
+    """A planned fixed or percentage allocation from a forecast item to a pot."""
+
+    __tablename__ = "allocation_rules"
+    __table_args__ = (
+        CheckConstraint("mode IN ('fixed', 'percent')", name="mode"),
+        CheckConstraint("value > 0", name="value_positive"),
+        CheckConstraint("mode != 'percent' OR value <= 10000", name="percent_value_max"),
+        CheckConstraint("end_date IS NULL OR end_date >= start_date", name="end_after_start"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # Scenarios are not modeled yet; this scalar intentionally leaves scenario FK deferred.
+    scenario_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    virtual_account_id: Mapped[int] = mapped_column(
+        ForeignKey("virtual_accounts.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    source_item_id: Mapped[int] = mapped_column(
+        ForeignKey("forecast_items.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    mode: Mapped[str] = mapped_column(String(20), nullable=False)
+    value: Mapped[int] = mapped_column(Integer, nullable=False)
+    start_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)

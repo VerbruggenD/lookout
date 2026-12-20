@@ -170,6 +170,27 @@ class PotAllocationRead(BaseModel):
     created_at: datetime
 
 
+class AllocationRuleCreate(BaseModel):
+    """A planned allocation; fixed values are cents and percentages are basis points."""
+
+    model_config = ConfigDict(extra="forbid")
+    scenario_id: int = Field(gt=0)
+    virtual_account_id: int = Field(gt=0)
+    source_item_id: int = Field(gt=0)
+    mode: Literal["fixed", "percent"]
+    value: int = Field(gt=0)
+    start_date: date
+    end_date: date | None = None
+
+    @model_validator(mode="after")
+    def validate_value(self) -> "AllocationRuleCreate":
+        if self.mode == "percent" and self.value > 10000:
+            raise ValueError("percent value must be between 1 and 10000 basis points")
+        if self.end_date is not None and self.end_date < self.start_date:
+            raise ValueError("end_date must be on or after start_date")
+        return self
+
+
 class SnapshotSource(StrEnum):
     """Where a balance snapshot came from."""
 
