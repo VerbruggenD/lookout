@@ -126,6 +126,27 @@ class ProjectionResult:
     excluded: list[ExcludedItem]
 
 
+@dataclass(frozen=True)
+class IncomeOccurrence:
+    """A forecast income occurrence exposed for downstream pure rules."""
+
+    item_id: int
+    date: date
+    amount_cents: int
+
+
+def expand_income_occurrences(
+    items: Sequence[ForecastItemInput], window_start: date, window_end: date
+) -> list[IncomeOccurrence]:
+    """Return income occurrences in an inclusive window, in input/date order."""
+    return [
+        IncomeOccurrence(item.id, occurrence_date, item.amount_cents)
+        for item in items
+        if item.kind is ForecastKind.INCOME
+        for occurrence_date in expand_occurrences(item, window_start, window_end)
+    ]
+
+
 def expand_occurrences(
     item: ForecastItemInput,
     window_start: date,

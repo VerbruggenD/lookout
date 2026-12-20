@@ -12,10 +12,12 @@ from app.projection import (
     ForecastItemInput,
     ForecastKind,
     Granularity,
+    IncomeOccurrence,
     ProjectionPoint,
     ProjectionWindow,
     RecurrenceFrequency,
     RecurrenceRuleInput,
+    expand_income_occurrences,
     expand_occurrences,
     project_balances,
 )
@@ -78,6 +80,25 @@ def test_one_off_occurrence_respects_item_start_and_window() -> None:
     assert expand_occurrences(item, date(2026, 1, 1), date(2026, 1, 31)) == [date(2026, 1, 15)]
     assert expand_occurrences(item, date(2026, 1, 16), date(2026, 1, 31)) == []
     assert expand_occurrences(item, date(2026, 1, 1), date(2026, 1, 14)) == []
+
+
+def test_income_projection_exposes_amount_dates_and_excludes_other_kinds() -> None:
+    one_off = _item(1, kind=ForecastKind.INCOME, amount_cents=1234, start_date=date(2026, 1, 2))
+    recurring = _item(
+        2,
+        kind=ForecastKind.INCOME,
+        amount_cents=900,
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 1, 8),
+        recurrence_rule=RecurrenceRuleInput(RecurrenceFrequency.WEEKLY),
+    )
+    expense = _item(3, kind=ForecastKind.EXPENSE, start_date=date(2026, 1, 2))
+    assert expand_income_occurrences(
+        [expense, one_off, recurring], date(2026, 1, 2), date(2026, 1, 8)
+    ) == [
+        IncomeOccurrence(1, date(2026, 1, 2), 1234),
+        IncomeOccurrence(2, date(2026, 1, 8), 900),
+    ]
 
 
 def test_weekly_expansion_interval_and_end_date_cutoff() -> None:
