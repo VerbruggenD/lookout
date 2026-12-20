@@ -324,7 +324,19 @@ export function applyTemplate(payload: Record<string, unknown>): Promise<Templat
 type ValidationDetail =
   | string
   | Array<{ msg?: string }>
-  | { code?: string; message?: string };
+  | { code?: string; message?: string; application_id?: string };
+
+export class ApiError extends Error {
+  readonly code: string | null;
+  readonly status: number;
+
+  constructor(message: string, status: number, code: string | null = null) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+  }
+}
 
 async function throwApiError(response: Response): Promise<never> {
   const body = (await response.json().catch(() => null)) as {
@@ -332,18 +344,18 @@ async function throwApiError(response: Response): Promise<never> {
   } | null;
   const detail = body?.detail;
   if (typeof detail === "string") {
-    throw new Error(detail);
+    throw new ApiError(detail, response.status);
   }
   if (Array.isArray(detail)) {
     const messages = detail
       .map((item) => (typeof item === "string" ? item : item?.msg))
       .filter((message): message is string => typeof message === "string" && message.length > 0);
     if (messages.length > 0) {
-      throw new Error(messages.join("; "));
+      throw new ApiError(messages.join("; "), response.status);
     }
   }
   if (detail && typeof detail === "object" && "message" in detail && typeof detail.message === "string") {
-    throw new Error(detail.message);
+    throw new ApiError(detail.message, response.status, typeof detail.code === "string" ? detail.code : null);
   }
   throw new Error(`Request failed with status ${response.status}`);
 }

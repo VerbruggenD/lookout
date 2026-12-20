@@ -55,10 +55,19 @@ async def create_allocation_rule(
     session: Annotated[AsyncSession, Depends(get_session)],
     _: Annotated[User, Depends(current_user)],
 ) -> AllocationRule:
-    if await session.get(VirtualAccount, payload.virtual_account_id) is None:
+    pot = await session.get(VirtualAccount, payload.virtual_account_id)
+    if pot is None or not pot.is_active:
         raise HTTPException(status_code=422, detail="Unknown virtual account")
-    if await session.get(ForecastItem, payload.source_item_id) is None:
+    source = await session.get(ForecastItem, payload.source_item_id)
+    if source is None:
         raise HTTPException(status_code=422, detail="Unknown source forecast item")
+    if source.kind != "income":
+        raise HTTPException(status_code=422, detail="Source forecast item must be income")
+    if pot.backing_account_id != source.account_id:
+        raise HTTPException(
+            status_code=422,
+            detail="Virtual account and source forecast item must use the same backing account",
+        )
     rule = AllocationRule(**payload.model_dump())
     session.add(rule)
     await session.commit()
@@ -76,10 +85,19 @@ async def update_allocation_rule(
     rule = await session.get(AllocationRule, rule_id)
     if rule is None:
         raise HTTPException(status_code=404, detail="Allocation rule not found")
-    if await session.get(VirtualAccount, payload.virtual_account_id) is None:
+    pot = await session.get(VirtualAccount, payload.virtual_account_id)
+    if pot is None or not pot.is_active:
         raise HTTPException(status_code=422, detail="Unknown virtual account")
-    if await session.get(ForecastItem, payload.source_item_id) is None:
+    source = await session.get(ForecastItem, payload.source_item_id)
+    if source is None:
         raise HTTPException(status_code=422, detail="Unknown source forecast item")
+    if source.kind != "income":
+        raise HTTPException(status_code=422, detail="Source forecast item must be income")
+    if pot.backing_account_id != source.account_id:
+        raise HTTPException(
+            status_code=422,
+            detail="Virtual account and source forecast item must use the same backing account",
+        )
     for field, value in payload.model_dump().items():
         setattr(rule, field, value)
     await session.commit()

@@ -90,6 +90,7 @@ An agenda entry is a dated item in one generic list. It is either a plain marker
 - **Margin:** every goal shows its margin (projected minus target, in euro) and, when short, the extra monthly saving that would close the gap.
 - **Scenario-bound:** entries move with the scenario, so shifting the akte date shifts every goal attached to it.
 - **House template:** a reusable template pre-creates the chain from section 1 with placeholder amounts.
+- **Template milestone rounding:** holiday/trip milestone targets use cumulative integer floor division (`target_cents * milestone_index / milestone_count`) for linear, exact-cent targets; the final milestone is always the exact target. For a 10001-cent target across 3 milestones, the per-milestone increments are 3333, 3334, and 3334 cents.
 
 **Likelihood rating.** Each goal is evaluated against three versions of the same forecast and rated by where it passes.
 

@@ -1,5 +1,7 @@
 """Focused tests for starter-template preview semantics."""
 
+from itertools import pairwise
+
 import pytest
 from fastapi import HTTPException
 
@@ -32,6 +34,27 @@ def test_holiday_milestones_are_even_linear_targets() -> None:
         "2027-05-30",
         "2027-06-30",
     ]
+
+
+def test_holiday_milestones_distribute_non_divisible_cents_exactly() -> None:
+    preview = _holiday_preview(
+        {
+            "template_type": "holiday_trip",
+            "name": "Trip",
+            "backing_account_id": 1,
+            "target_cents": 10001,
+            "final_deadline": "2027-06-30",
+            "cadence": "monthly",
+            "interval": 1,
+            "number_of_milestones": 3,
+        }
+    )
+
+    targets = [item["goal_amount_cents"] for item in preview["milestones"]]
+    assert targets == [3333, 6667, 10001]
+    increments = [targets[0], *(b - a for a, b in pairwise(targets))]
+    assert increments == [3333, 3334, 3334]
+    assert sum(increments) == 10001
 
 
 def test_holiday_requires_deadline_interval_and_milestone_count() -> None:

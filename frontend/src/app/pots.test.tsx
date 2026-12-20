@@ -6,7 +6,7 @@ import * as api from "@/lib/api";
 vi.mock("@/components/require-auth", () => ({ RequireAuth: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, fetchAccounts: vi.fn(), fetchVirtualAccounts: vi.fn(), fetchPotAllocations: vi.fn(), fetchVirtualAccountBalance: vi.fn(), createVirtualAccount: vi.fn(), updateVirtualAccount: vi.fn(), createPotAllocation: vi.fn(), deleteVirtualAccount: vi.fn() };
+  return { ...actual, fetchAccounts: vi.fn(), fetchVirtualAccounts: vi.fn(), fetchPotAllocations: vi.fn(), fetchForecastItems: vi.fn(), fetchVirtualAccountBalance: vi.fn(), createVirtualAccount: vi.fn(), updateVirtualAccount: vi.fn(), createPotAllocation: vi.fn(), deleteVirtualAccount: vi.fn(), previewTemplate: vi.fn(), applyTemplate: vi.fn() };
 });
 
 const account = { id: 1, name: "Checking", type: "checking" as const, iban: "BE00", currency: "EUR", is_active: true, created_at: "2026-01-01" };
@@ -17,11 +17,33 @@ beforeEach(() => {
   vi.mocked(api.fetchAccounts).mockResolvedValue([account]);
   vi.mocked(api.fetchVirtualAccounts).mockResolvedValue([pot]);
   vi.mocked(api.fetchPotAllocations).mockResolvedValue([]);
+  vi.mocked(api.fetchForecastItems).mockResolvedValue([]);
   vi.mocked(api.fetchVirtualAccountBalance).mockResolvedValue({ balance_cents: 5000 });
   vi.mocked(api.createVirtualAccount).mockResolvedValue(pot);
   vi.mocked(api.updateVirtualAccount).mockResolvedValue(pot);
   vi.mocked(api.createPotAllocation).mockResolvedValue({ id: 3, virtual_account_id: 2, date: "2026-01-01", amount_cents: 100, kind: "allocate", note: null, created_at: "2026-01-01" });
   vi.mocked(api.deleteVirtualAccount).mockResolvedValue();
+  vi.mocked(api.previewTemplate).mockResolvedValue({
+    template_key: "home_cost",
+    application_id: "home_cost:house",
+    backing_account_id: 1,
+    virtual_account_id: null,
+    pot_name: "House",
+    milestones: [],
+    forecast_items: [],
+    fixed_monthly_savings_cents: 120000,
+    payday_date: "2026-12-20",
+  });
+  vi.mocked(api.applyTemplate).mockResolvedValue({
+    application_id: "home_cost:house",
+    template_key: "home_cost",
+    virtual_account_id: 2,
+    replaced: false,
+    created_virtual_account: true,
+    agenda_entry_ids: [],
+    forecast_item_ids: [],
+    allocation_rule_ids: [],
+  });
 });
 async function loaded() { render(<PotsPage />); await screen.findByRole("heading", { name: "Holiday" }); }
 
@@ -40,5 +62,27 @@ describe("pots page", () => {
   });
   it("asks before deleting and only deletes on confirmation", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false); await loaded(); fireEvent.click(screen.getByRole("button", { name: "Delete" })); expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Holiday")); expect(api.deleteVirtualAccount).not.toHaveBeenCalled(); confirm.mockReturnValue(true); fireEvent.click(screen.getByRole("button", { name: "Delete" })); await waitFor(() => expect(api.deleteVirtualAccount).toHaveBeenCalledWith(2)); confirm.mockRestore();
+  });
+  it("shows home template preview details and expense inputs", async () => {
+    await loaded();
+    fireEvent.change(screen.getByLabelText("Template backing account"), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText("Fixed monthly savings €"), { target: { value: "1200" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add expense" }));
+    fireEvent.change(screen.getByLabelText("Expense 1 description"), { target: { value: "Notary" } });
+    fireEvent.change(screen.getByLabelText("Expense 1 amount"), { target: { value: "2500" } });
+    fireEvent.change(screen.getByLabelText("Expense 1 date"), { target: { value: "2027-04-15" } });
+    vi.mocked(api.previewTemplate).mockResolvedValueOnce({
+      template_key: "home_cost",
+      application_id: "home_cost:house",
+      backing_account_id: 1,
+      virtual_account_id: null,
+      pot_name: "House",
+      milestones: [],
+      forecast_items: [{ account_id: 1, kind: "expense", description: "Notary", amount_cents: 250000, start_date: "2027-04-15", is_confirmed: true }],
+      fixed_monthly_savings_cents: 120000,
+      payday_date: "2026-12-20",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview template" }));
+    expect(await screen.findByText(/Notary: €2,500\.00 on 2027-04-15/)).toBeTruthy();
   });
 });

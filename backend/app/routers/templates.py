@@ -5,7 +5,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import current_user
@@ -187,6 +187,8 @@ def _holiday_preview(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="number_of_milestones must be positive")
     dates = _milestone_dates(payload, final_deadline, milestone_count)
     milestones = []
+    # Cumulative targets use integer floor division, with the final target forced
+    # to the exact total. This is linear and leaves no cents unallocated.
     for index, milestone_date in enumerate(dates):
         amount = target_cents * (index + 1) // milestone_count
         if index == milestone_count - 1:
@@ -285,30 +287,131 @@ async def _existing_application(
     )
 
 
-async def _replace_owned_records(session: AsyncSession, application: TemplateApplication) -> None:
+async def _replace_owned_records(
+    session: AsyncSession,
+    application: TemplateApplication,
+    preserve_pot_id: int | None,
+) -> None:
     application_id = application.application_id
+    template_key = application.template_key
+
+    owned_forecasts = list(
+        (
+            await session.scalars(
+                select(ForecastItem).where(
+                    ForecastItem.template_application_id == application_id,
+                    ForecastItem.template_key == template_key,
+                )
+            )
+        ).all()
+    )
+    owned_forecast_ids = [item.id for item in owned_forecasts]
+    if owned_forecast_ids:
+        unrelated_rules = list(
+            (
+                await session.scalars(
+                    select(AllocationRule).where(
+                        AllocationRule.source_item_id.in_(owned_forecast_ids),
+                        or_(
+                            AllocationRule.template_application_id.is_(None),
+                            AllocationRule.template_application_id != application_id,
+                        ),
+                    )
+                )
+            ).all()
+        )
+        if unrelated_rules:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "replacement_ownership_conflict",
+                    "application_id": application_id,
+                    "message": (
+                        "Cannot replace template forecast items while unrelated allocation "
+                        "rules reference them."
+                    ),
+                },
+            )
+
     await session.execute(
-        delete(PotAllocation).where(PotAllocation.template_application_id == application_id)
+        delete(PotAllocation).where(
+            PotAllocation.template_application_id == application_id,
+            PotAllocation.template_key == template_key,
+        )
     )
     await session.execute(
-        delete(AllocationRule).where(AllocationRule.template_application_id == application_id)
+        delete(AllocationRule).where(
+            AllocationRule.template_application_id == application_id,
+            AllocationRule.template_key == template_key,
+        )
     )
     await session.execute(
-        delete(ForecastItem).where(ForecastItem.template_application_id == application_id)
+        delete(ForecastItem).where(
+            ForecastItem.template_application_id == application_id,
+            ForecastItem.template_key == template_key,
+        )
     )
     await session.execute(
-        delete(AgendaEntry).where(AgendaEntry.template_application_id == application_id)
+        delete(AgendaEntry).where(
+            AgendaEntry.template_application_id == application_id,
+            AgendaEntry.template_key == template_key,
+        )
     )
     await session.delete(application)
     await session.flush()
-    if application.virtual_account_id is not None:
+    if (
+        application.virtual_account_id is not None
+        and application.virtual_account_id != preserve_pot_id
+    ):
         pot = await session.get(VirtualAccount, application.virtual_account_id)
-        if pot is not None and pot.template_application_id == application_id:
+        if (
+            pot is not None
+            and pot.template_application_id == application_id
+            and pot.template_key == template_key
+        ):
+            shared_application = await session.scalar(
+                select(TemplateApplication.id).where(
+                    TemplateApplication.virtual_account_id == pot.id,
+                    TemplateApplication.application_id != application_id,
+                )
+            )
+            shared_rule = await session.scalar(
+                select(AllocationRule.id).where(
+                    AllocationRule.virtual_account_id == pot.id,
+                    or_(
+                        AllocationRule.template_application_id.is_(None),
+                        AllocationRule.template_application_id != application_id,
+                    ),
+                )
+            )
+            shared_agenda = await session.scalar(
+                select(AgendaEntry.id).where(
+                    AgendaEntry.target_virtual_account_id == pot.id,
+                    or_(
+                        AgendaEntry.template_application_id.is_(None),
+                        AgendaEntry.template_application_id != application_id,
+                    ),
+                )
+            )
+            shared_allocation = await session.scalar(
+                select(PotAllocation.id).where(
+                    PotAllocation.virtual_account_id == pot.id,
+                    or_(
+                        PotAllocation.template_application_id.is_(None),
+                        PotAllocation.template_application_id != application_id,
+                    ),
+                )
+            )
+            if not any((shared_application, shared_rule, shared_agenda, shared_allocation)):
+                await session.delete(pot)
             await session.delete(pot)
 
 
 @router.post("/preview", response_model=TemplatePreview)
-async def preview_template(payload: dict[str, Any]) -> TemplatePreview:
+async def preview_template(
+    payload: dict[str, Any],
+    _: Annotated[User, Depends(current_user)],
+) -> TemplatePreview:
     return TemplatePreview(**_preview(payload))
 
 
@@ -325,8 +428,12 @@ async def apply_template(
     existing = await _existing_application(session, application_id)
     replaced = False
     if existing is not None:
-        replace_confirmed = bool(payload.get("replace_confirmed", False))
-        if not replace_confirmed:
+        if existing.template_key != preview["template_key"]:
+            raise HTTPException(
+                status_code=422,
+                detail="application_id already belongs to a different template",
+            )
+        if payload.get("replace_confirmed") is not True:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail={
@@ -338,7 +445,11 @@ async def apply_template(
                     ),
                 },
             )
-        await _replace_owned_records(session, existing)
+        await _replace_owned_records(
+            session,
+            existing,
+            preview["virtual_account_id"],
+        )
         replaced = True
         await session.flush()
 
@@ -350,6 +461,16 @@ async def apply_template(
         if pot is None or not pot.is_active:
             raise HTTPException(
                 status_code=422, detail="virtual_account_id must reference an active pot"
+            )
+        if pot.backing_account_id != preview["backing_account_id"]:
+            raise HTTPException(
+                status_code=422,
+                detail="virtual_account_id must belong to the backing account",
+            )
+        if pot.kind != "savings":
+            raise HTTPException(
+                status_code=422,
+                detail="virtual_account_id must reference a savings pot",
             )
     if pot is None:
         pot = VirtualAccount(
@@ -363,6 +484,10 @@ async def apply_template(
         session.add(pot)
         await session.flush()
         created_virtual_account = True
+    elif pot.template_application_id != application_id:
+        pot.template_key = preview["template_key"]
+        pot.template_application_id = application_id
+        await session.flush()
 
     agenda_ids: list[int] = []
     for milestone in preview["milestones"]:
@@ -400,15 +525,13 @@ async def apply_template(
     if payday is not None:
         payday_date = date.fromisoformat(payday)
         payday_entry = AgendaEntry(
-            title="Payday total balance check",
+            title="Payday virtual pot balance check",
             date=payday_date,
-            notes=(
-                "Check that total projected account balance is zero after planned payday spending."
-            ),
+            notes=("Check that the template virtual pot balance is zero on payday."),
             goal_type="cash_check",
-            target_kind="unallocated",
-            target_virtual_account_id=None,
-            target_account_id=preview["backing_account_id"],
+            target_kind="pot",
+            target_virtual_account_id=pot.id,
+            target_account_id=None,
             goal_amount_cents=0,
             window_start=None,
             window_end=None,
@@ -421,30 +544,63 @@ async def apply_template(
         agenda_ids.append(payday_entry.id)
 
     allocation_ids: list[int] = []
-    source_item_id = _int(payload, "source_forecast_item_id")
-    if preview["template_key"] == "home_cost" and source_item_id is not None:
-        source = await session.get(ForecastItem, source_item_id)
-        if source is None:
-            raise HTTPException(status_code=422, detail="Unknown source_forecast_item_id")
-        rule = AllocationRule(
-            scenario_id=_int(payload, "scenario_id") or 1,
-            virtual_account_id=pot.id,
-            source_item_id=source.id,
-            mode="fixed",
-            value=preview["fixed_monthly_savings_cents"],
-            start_date=_date(payload, "savings_start_date")
-            or (
-                date.fromisoformat(preview["payday_date"])
-                if preview["payday_date"] is not None
-                else date.today()
-            ),
-            end_date=None,
-            template_key=preview["template_key"],
-            template_application_id=application_id,
-        )
-        session.add(rule)
-        await session.flush()
-        allocation_ids.append(rule.id)
+    source_item_ids: list[int] = []
+    single_source_id = _int(payload, "source_forecast_item_id")
+    if single_source_id is not None:
+        source_item_ids.append(single_source_id)
+    raw_source_ids = payload.get("source_forecast_item_ids")
+    if raw_source_ids is not None:
+        if not isinstance(raw_source_ids, list):
+            raise HTTPException(status_code=422, detail="source_forecast_item_ids must be a list")
+        for index, raw_id in enumerate(raw_source_ids):
+            try:
+                source_item_ids.append(int(raw_id))
+            except (TypeError, ValueError):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"source_forecast_item_ids[{index}] must be an integer",
+                ) from None
+    source_item_ids = list(dict.fromkeys(source_item_ids))
+    if preview["template_key"] == "home_cost":
+        for source_item_id in source_item_ids:
+            source = await session.get(ForecastItem, source_item_id)
+            if source is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Unknown source_forecast_item_id: {source_item_id}",
+                )
+            if source.kind != "income":
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"source_forecast_item_id {source_item_id} must reference income",
+                )
+            if source.account_id != preview["backing_account_id"]:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"source_forecast_item_id {source_item_id} "
+                        "must belong to the backing account"
+                    ),
+                )
+            rule = AllocationRule(
+                scenario_id=_int(payload, "scenario_id") or 1,
+                virtual_account_id=pot.id,
+                source_item_id=source.id,
+                mode="fixed",
+                value=preview["fixed_monthly_savings_cents"],
+                start_date=_date(payload, "savings_start_date")
+                or (
+                    date.fromisoformat(preview["payday_date"])
+                    if preview["payday_date"] is not None
+                    else date.today()
+                ),
+                end_date=None,
+                template_key=preview["template_key"],
+                template_application_id=application_id,
+            )
+            session.add(rule)
+            await session.flush()
+            allocation_ids.append(rule.id)
 
     application = TemplateApplication(
         application_id=application_id,
