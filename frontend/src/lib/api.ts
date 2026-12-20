@@ -25,9 +25,88 @@ export type UserUpdateInput = {
   is_verified?: boolean;
 };
 
+export type AccountType = "checking" | "savings";
+
+export type SnapshotSource = "manual" | "import";
+
+export type Account = {
+  id: number;
+  name: string;
+  type: AccountType;
+  iban: string;
+  currency: string;
+  is_active: boolean;
+  created_at: string;
+};
+
+export type AccountCreateInput = {
+  name: string;
+  type: AccountType;
+  iban: string;
+  currency?: string;
+  is_active?: boolean;
+};
+
+export type AccountUpdateInput = {
+  name?: string;
+  type?: AccountType;
+  iban?: string;
+  currency?: string;
+  is_active?: boolean;
+};
+
+export type BalanceSnapshot = {
+  id: number;
+  account_id: number;
+  as_of_date: string;
+  balance_cents: number;
+  source: SnapshotSource;
+  created_at: string;
+};
+
+export type SnapshotCreateInput = {
+  as_of_date: string;
+  balance_cents: number;
+  source?: "manual";
+};
+
+export type AccountBalance = {
+  balance_cents: number | null;
+  as_of_date: string | null;
+  source: SnapshotSource | null;
+};
+
+export type AccountBalanceSummary = AccountBalance & {
+  id: number;
+  name: string;
+  type: AccountType;
+  is_active: boolean;
+};
+
+export type BalancesResponse = {
+  accounts: AccountBalanceSummary[];
+  combined_balance_cents: number;
+};
+
+type ValidationDetail = string | Array<{ msg?: string }>;
+
 async function throwApiError(response: Response): Promise<never> {
-  const body = (await response.json().catch(() => null)) as { detail?: string } | null;
-  throw new Error(body?.detail ?? `Request failed with status ${response.status}`);
+  const body = (await response.json().catch(() => null)) as {
+    detail?: ValidationDetail;
+  } | null;
+  const detail = body?.detail;
+  if (typeof detail === "string") {
+    throw new Error(detail);
+  }
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map((item) => (typeof item === "string" ? item : item?.msg))
+      .filter((message): message is string => typeof message === "string" && message.length > 0);
+    if (messages.length > 0) {
+      throw new Error(messages.join("; "));
+    }
+  }
+  throw new Error(`Request failed with status ${response.status}`);
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -77,6 +156,44 @@ export function updateUser(id: number, input: UserUpdateInput): Promise<AuthUser
 
 export function deleteUser(id: number): Promise<void> {
   return apiFetch<void>(`/api/users/${id}`, { method: "DELETE" });
+}
+
+export function fetchAccounts(): Promise<Account[]> {
+  return apiFetch<Account[]>("/api/accounts");
+}
+
+export function createAccount(input: AccountCreateInput): Promise<Account> {
+  return apiFetch<Account>("/api/accounts", jsonRequest("POST", input));
+}
+
+export function updateAccount(id: number, input: AccountUpdateInput): Promise<Account> {
+  return apiFetch<Account>(`/api/accounts/${id}`, jsonRequest("PATCH", input));
+}
+
+export function deleteAccount(id: number): Promise<void> {
+  return apiFetch<void>(`/api/accounts/${id}`, { method: "DELETE" });
+}
+
+export function fetchBalances(): Promise<BalancesResponse> {
+  return apiFetch<BalancesResponse>("/api/accounts/balances");
+}
+
+export function fetchAccountSnapshots(accountId: number): Promise<BalanceSnapshot[]> {
+  return apiFetch<BalanceSnapshot[]>(`/api/accounts/${accountId}/snapshots`);
+}
+
+export function createAccountSnapshot(
+  accountId: number,
+  input: SnapshotCreateInput,
+): Promise<BalanceSnapshot> {
+  return apiFetch<BalanceSnapshot>(
+    `/api/accounts/${accountId}/snapshots`,
+    jsonRequest("POST", input),
+  );
+}
+
+export function fetchAccountBalance(accountId: number): Promise<AccountBalance> {
+  return apiFetch<AccountBalance>(`/api/accounts/${accountId}/balance`);
 }
 
 export async function login(email: string, password: string): Promise<void> {

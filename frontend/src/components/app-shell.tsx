@@ -20,6 +20,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Link href="/" className="hover:text-slate-900">
                   Dashboard
                 </Link>
+                <Link href="/accounts" className="hover:text-slate-900">
+                  Accounts
+                </Link>
                 {user.is_superuser ? (
                   <Link href="/admin/users" className="hover:text-slate-900">
                     Admin
