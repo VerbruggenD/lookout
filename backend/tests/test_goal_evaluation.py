@@ -163,3 +163,53 @@ def test_evaluate_goal_cases_missing_bounds_and_no_mutation() -> None:
     assert tuple(case.passed for _, case in result.cases) == (True, True, True)
     assert items == before
     assert all(item is original for item, original in zip(items, before, strict=True))
+
+
+def test_evaluate_goal_cases_uses_exact_dates_when_projection_is_weekly() -> None:
+    start = date(2027, 6, 1)
+    due = date(2027, 6, 10)
+    end = date(2027, 6, 20)
+    spec = GoalSpec("cash_check", 1000, due)
+    account = AccountBalance(account_id=1, balance_cents=1000, as_of_date=start)
+    income = ForecastItemInput(
+        id=1,
+        account_id=1,
+        kind=ForecastKind.INCOME,
+        amount_cents=100,
+        start_date=due,
+    )
+
+    result = evaluate_goal_cases(
+        spec,
+        (account,),
+        (income,),
+        ProjectionWindow(start, end, Granularity.WEEKLY),
+    )
+
+    assert tuple(case.margin_cents for _, case in result.cases) == (100, 100, 100)
+    assert tuple(case.passed for _, case in result.cases) == (True, True, True)
+
+
+def test_evaluate_floor_uses_exact_inclusive_weekly_window_boundaries() -> None:
+    start = date(2027, 6, 1)
+    window_start = date(2027, 6, 10)
+    window_end = date(2027, 6, 18)
+    end = date(2027, 6, 20)
+    spec = GoalSpec("floor", 900, None, window_start, window_end)
+    account = AccountBalance(account_id=1, balance_cents=1000, as_of_date=start)
+    expense = ForecastItemInput(
+        id=1,
+        account_id=1,
+        kind=ForecastKind.EXPENSE,
+        amount_cents=200,
+        start_date=window_start,
+    )
+
+    result = evaluate_goal_cases(
+        spec,
+        (account,),
+        (expense,),
+        ProjectionWindow(start, end, Granularity.WEEKLY),
+    )
+
+    assert tuple(case.margin_cents for _, case in result.cases) == (-100, -100, -100)

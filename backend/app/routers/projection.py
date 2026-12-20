@@ -203,7 +203,6 @@ async def get_projection(
     prepared = await prepare_allocation_inputs(
         session, [_to_engine_item(item) for item in items], start_date, end_date
     )
-    base_pot_points = {pot_id: list(points) for pot_id, points in pot_points.items()}
     occurrences_by_item: dict[int, list] = {}
     for occurrence in prepared.income_occurrences:
         occurrences_by_item.setdefault(occurrence.item_id, []).append(occurrence)
@@ -285,7 +284,7 @@ async def get_projection(
                 ProjectionWindow(
                     start_date=start_date,
                     end_date=end_date,
-                    granularity=Granularity(granularity.value),
+                    granularity=Granularity.DAILY,
                     floor_cents=floor_cents,
                 ),
             )
@@ -316,10 +315,27 @@ async def get_projection(
                             (rule.virtual_account_id, occurrence.date, amount)
                         )
 
+            case_ledger_pot_points: dict[int, list[AllocationPoint]] = {}
+            case_account_points = {entry.account_id: entry.points for entry in case_result.accounts}
+            for pot in virtual_accounts:
+                pot_entries = rows_by_pot.get(pot.id, [])
+                pot_balance = 0
+                pot_index = 0
+                ledger_points: list[AllocationPoint] = []
+                for account_point in case_account_points.get(pot.backing_account_id, []):
+                    while (
+                        pot_index < len(pot_entries)
+                        and pot_entries[pot_index][0] <= account_point.date
+                    ):
+                        pot_balance += pot_entries[pot_index][1]
+                        pot_index += 1
+                    ledger_points.append(AllocationPoint(account_point.date, pot_balance))
+                case_ledger_pot_points[pot.id] = ledger_points
+
             case_pot_points = add_planned_allocations_to_ledger_points(
                 {
                     pot_id: [AllocationPoint(point.date, point.balance_cents) for point in points]
-                    for pot_id, points in base_pot_points.items()
+                    for pot_id, points in case_ledger_pot_points.items()
                 },
                 case_allocation_events,
             )

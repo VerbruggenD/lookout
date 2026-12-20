@@ -585,6 +585,129 @@ def test_projection_includes_three_case_agenda_goal_results(clean_database: None
         ]
 
 
+def test_weekly_projection_evaluates_pot_target_at_exact_due_date(
+    clean_database: None,
+) -> None:
+    with TestClient(app) as client:
+        _login_admin(client)
+        account_id = _create_account(client)
+        _post_snapshot(client, account_id, "2026-01-01", 100_000)
+        income = _post_item(
+            client,
+            account_id,
+            amount_cents=20_000,
+            start_date="2026-01-10",
+        )
+        pot_response = client.post(
+            "/api/virtual-accounts",
+            json={"backing_account_id": account_id, "name": "Vacation", "kind": "savings"},
+        )
+        assert pot_response.status_code == 201
+        pot_id = pot_response.json()["id"]
+        rule = client.post(
+            "/api/allocation-rules",
+            json={
+                "scenario_id": 1,
+                "virtual_account_id": pot_id,
+                "source_item_id": income["id"],
+                "mode": "fixed",
+                "value": 20_000,
+                "start_date": "2026-01-01",
+            },
+        )
+        assert rule.status_code == 201
+        agenda = client.post(
+            "/api/agenda-entries",
+            json={
+                "title": "Vacation target",
+                "date": "2026-01-10",
+                "goal_type": "pot_target",
+                "target_kind": "pot",
+                "target_virtual_account_id": pot_id,
+                "goal_amount_cents": 20_000,
+            },
+        )
+        assert agenda.status_code == 201
+
+        body = _projection(
+            client,
+            start_date="2026-01-01",
+            end_date="2026-01-20",
+            granularity="weekly",
+        )
+
+        assert [point["date"] for point in body["combined_points"]] == [
+            "2026-01-01",
+            "2026-01-08",
+            "2026-01-15",
+            "2026-01-20",
+        ]
+        goal = body["goals"][0]
+        assert goal["agenda_entry_id"] == agenda.json()["id"]
+        assert goal["expected"] == {"margin_cents": 0, "passed": True}
+
+
+def test_weekly_projection_evaluates_floor_at_exact_window_boundaries(
+    clean_database: None,
+) -> None:
+    with TestClient(app) as client:
+        _login_admin(client)
+        account_id = _create_account(client)
+        _post_snapshot(client, account_id, "2026-01-01", 100_000)
+        _post_item(
+            client,
+            account_id,
+            kind="expense",
+            amount_cents=30_000,
+            start_date="2026-01-10",
+        )
+        agenda = _post_agenda_goal(
+            client,
+            target_account_id=account_id,
+            title="January floor",
+            date="2026-01-20",
+            goal_type="floor",
+            window_start="2026-01-10",
+            window_end="2026-01-18",
+            goal_amount_cents=70_000,
+        )
+
+        body = _projection(
+            client,
+            start_date="2026-01-01",
+            end_date="2026-01-20",
+            granularity="weekly",
+        )
+
+        goal = body["goals"][0]
+        assert goal["agenda_entry_id"] == agenda["id"]
+        assert goal["expected"] == {"margin_cents": 0, "passed": True}
+
+
+def test_empty_goals_and_unknown_balance_goal_use_known_semantics(
+    clean_database: None,
+) -> None:
+    with TestClient(app) as client:
+        _login_admin(client)
+        unknown_id = _create_account(client, "Unknown savings", "savings", SAVINGS_IBAN)
+
+        empty = _projection(client, granularity="weekly")
+        assert empty["goals"] == []
+
+        agenda = _post_agenda_goal(
+            client,
+            target_account_id=unknown_id,
+            date="2026-01-10",
+            goal_amount_cents=50_000,
+        )
+        unknown = _projection(client, granularity="weekly")
+        goal = unknown["goals"][0]
+        assert goal["agenda_entry_id"] == agenda["id"]
+        assert goal["pessimistic"] == {"margin_cents": None, "passed": False}
+        assert goal["expected"] == {"margin_cents": None, "passed": False}
+        assert goal["optimistic"] == {"margin_cents": None, "passed": False}
+
+
 def test_projection_applies_recurring_source_rule_at_each_occurrence(clean_database: None) -> None:
     with TestClient(app) as client:
         _login_admin(client)

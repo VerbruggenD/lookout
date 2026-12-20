@@ -9,6 +9,7 @@ from app.projection import (
     AccountBalance,
     ForecastAmountCase,
     ForecastItemInput,
+    Granularity,
     ProjectionPoint,
     ProjectionWindow,
     apply_forecast_amount_case,
@@ -137,13 +138,19 @@ def evaluate_goal_cases(
     combined balance series and are ordered pessimistic, expected, optimistic.
     """
     projected: dict[ForecastAmountCase, tuple[BalancePoint, ...]] = {}
+    exact_window = ProjectionWindow(
+        start_date=window.start_date,
+        end_date=window.end_date,
+        granularity=Granularity.DAILY,
+        floor_cents=window.floor_cents,
+    )
     for amount_case in (
         ForecastAmountCase.PESSIMISTIC,
         ForecastAmountCase.EXPECTED,
         ForecastAmountCase.OPTIMISTIC,
     ):
         transformed = apply_forecast_amount_case(items, amount_case)
-        result = project_balances(accounts, transformed, window)
+        result = project_balances(accounts, transformed, exact_window)
         projected[amount_case] = _balance_points(result.combined_points)
 
     return evaluate_goal(
