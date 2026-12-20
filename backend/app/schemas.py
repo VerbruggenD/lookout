@@ -1,5 +1,6 @@
-"""Pydantic schemas for user, account, balance, and forecast-item endpoints."""
+"""Pydantic schemas for user, account, balance, forecast-item, and agenda-entry endpoints."""
 
+import datetime as dt
 import re
 from datetime import date, datetime
 from enum import StrEnum
@@ -357,3 +358,61 @@ class ForecastItemRead(BaseModel):
     is_confirmed: bool
     created_at: datetime
     updated_at: datetime
+
+
+AgendaTitle = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+]
+
+
+class AgendaEntryFields(BaseModel):
+    """Fields shared by create and the merged validation of an update.
+
+    Phase 1 agenda entries are plain dated markers; goal fields are deferred to
+    Phase 2. Unknown fields are rejected.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: AgendaTitle
+    date: dt.date
+    notes: str | None = None
+
+
+class AgendaEntryCreate(AgendaEntryFields):
+    """Fields accepted when a user creates an agenda entry."""
+
+
+class AgendaEntryUpdate(BaseModel):
+    """Partial update; the merged result is validated as a create would be.
+
+    Non-nullable columns (``title`` and ``date``) reject an explicit ``null``.
+    ``notes`` is nullable and accepts ``null`` to clear it. Unknown fields are
+    rejected.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: AgendaTitle | None = None
+    date: dt.date | None = None
+    notes: str | None = None
+
+    @field_validator("title", "date", mode="before")
+    @classmethod
+    def reject_null(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Field must not be null")
+        return value
+
+
+class AgendaEntryRead(BaseModel):
+    """Public representation of an agenda entry."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    date: dt.date
+    notes: str | None
+    created_at: datetime

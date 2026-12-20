@@ -1,5 +1,6 @@
 """SQLAlchemy models for users, authentication tokens, accounts, balances, and plans."""
 
+import datetime as dt
 from datetime import date, datetime
 
 from fastapi_users_db_sqlalchemy import SQLAlchemyBaseUserTable
@@ -210,5 +211,29 @@ class ForecastItem(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         onupdate=func.now(),
+        nullable=False,
+    )
+
+
+class AgendaEntry(Base):
+    """A dated marker on the shared planner timeline.
+
+    Phase 1 stores plain dated markers (such as "loan approved" or "akte
+    signed"). Goal fields from the design's ``agenda_entries`` -- ``goal_type``,
+    ``goal_amount_cents``, target pot/account, window start/end, and priority --
+    are deferred to Phase 2, once pots and goals exist, and are intentionally
+    omitted here.
+    """
+
+    __tablename__ = "agenda_entries"
+    __table_args__ = (CheckConstraint("length(trim(title)) > 0", name="title_not_empty"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    date: Mapped[dt.date] = mapped_column(Date, nullable=False, index=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
         nullable=False,
     )
