@@ -1,8 +1,8 @@
 """Pure planned allocation calculations."""
 
-from datetime import date
-from dataclasses import dataclass
 from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
 
 
 def planned_allocation_cents(
@@ -60,9 +60,14 @@ class AllocationProjection:
     unallocated: list[AllocationPoint]
 
 
-def project_planned_allocations(*, initial_unallocated_cents: int,
-        initial_pot_balances: dict[int, int], income_occurrences: Sequence[tuple[int, date, int]],
-        rules: Sequence[PlannedAllocationRule], dates: Sequence[date]) -> AllocationProjection:
+def project_planned_allocations(
+    *,
+    initial_unallocated_cents: int,
+    initial_pot_balances: dict[int, int],
+    income_occurrences: Sequence[tuple[int, date, int]],
+    rules: Sequence[PlannedAllocationRule],
+    dates: Sequence[date],
+) -> AllocationProjection:
     """Project earmarked and unallocated balances while preserving combined cash.
 
     Income occurrences are (source item id, date, cents). Rule windows are inclusive.
@@ -79,13 +84,22 @@ def project_planned_allocations(*, initial_unallocated_cents: int,
         for rule in rules:
             if rule.source_item_id != item_id:
                 continue
-            amount = planned_allocation_cents(income_cents=income, occurrence_date=when,
-                source_kind="income", mode=rule.mode, value=rule.value,
-                start_date=rule.start_date, end_date=rule.end_date)
+            amount = planned_allocation_cents(
+                income_cents=income,
+                occurrence_date=when,
+                source_kind="income",
+                mode=rule.mode,
+                value=rule.value,
+                start_date=rule.start_date,
+                end_date=rule.end_date,
+            )
             if amount is not None:
                 amount = min(max(amount, 0), remaining)
                 remaining -= amount
-                pot_deltas.setdefault(when, {})[rule.virtual_account_id] = pot_deltas.setdefault(when, {}).get(rule.virtual_account_id, 0) + amount
+                daily_deltas = pot_deltas.setdefault(when, {})
+                daily_deltas[rule.virtual_account_id] = (
+                    daily_deltas.get(rule.virtual_account_id, 0) + amount
+                )
         unallocated_deltas[when] = unallocated_deltas.get(when, 0) + remaining
     pot_series = []
     for pot_id, balance in sorted(balances.items()):
