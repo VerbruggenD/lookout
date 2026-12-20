@@ -80,22 +80,25 @@ def test_shared_allocation_list_read_and_create(clean_database: None) -> None:
             "/api/virtual-accounts",
             json={"backing_account_id": account_id, "name": "Holiday", "kind": "savings"},
         ).json()
+        balance_url = f"/api/virtual-accounts/{virtual['id']}/balance"
+        assert client.get(balance_url).json() == {"balance_cents": 0}
         rows = []
-        for kind in ("allocate", "release"):
+        for day, kind, cents in (("2026-12-02", "allocate", 2500), ("2026-12-01", "release", 700)):
             response = client.post(
                 "/api/pot-allocations",
                 json={
                     "virtual_account_id": virtual["id"],
-                    "date": "2026-12-01",
-                    "amount_cents": 2500,
+                    "date": day,
+                    "amount_cents": cents,
                     "kind": kind,
                     "note": "test",
                 },
             )
             assert response.status_code == 201
             rows.append(response.json())
-        assert client.get("/api/pot-allocations").json() == rows
+        assert client.get("/api/pot-allocations").json() == [rows[1], rows[0]]
         assert client.get(f"/api/pot-allocations/{rows[0]['id']}").json() == rows[0]
+        assert client.get(balance_url).json() == {"balance_cents": 1800}
 
 
 def test_invalid_allocation_payload_and_missing_virtual_account(clean_database: None) -> None:

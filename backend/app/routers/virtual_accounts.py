@@ -4,13 +4,18 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import current_user
 from app.db import get_session
-from app.models import Account, User, VirtualAccount
-from app.schemas import VirtualAccountCreate, VirtualAccountRead, VirtualAccountUpdate
+from app.models import Account, PotAllocation, User, VirtualAccount
+from app.schemas import (
+    VirtualAccountBalance,
+    VirtualAccountCreate,
+    VirtualAccountRead,
+    VirtualAccountUpdate,
+)
 
 router = APIRouter(prefix="/api/virtual-accounts", tags=["virtual-accounts"])
 _UPDATABLE_FIELDS = ("backing_account_id", "name", "kind", "is_active")
@@ -50,6 +55,26 @@ async def get_virtual_account(
     _: Annotated[User, Depends(current_user)],
 ) -> VirtualAccount:
     return await _get_or_404(session, item_id)
+
+
+@router.get("/{item_id}/balance", response_model=VirtualAccountBalance)
+async def get_virtual_account_balance(
+    item_id: int,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _: Annotated[User, Depends(current_user)],
+) -> VirtualAccountBalance:
+    """Return the ledger balance for this pot, independently of its backing account."""
+    await _get_or_404(session, item_id)
+    amount = case(
+        (PotAllocation.kind == "allocate", PotAllocation.amount_cents),
+        else_=-PotAllocation.amount_cents,
+    )
+    total = await session.scalar(
+        select(func.coalesce(func.sum(amount), 0)).where(
+            PotAllocation.virtual_account_id == item_id
+        )
+    )
+    return VirtualAccountBalance(balance_cents=int(total or 0))
 
 
 @router.post("", response_model=VirtualAccountRead, status_code=status.HTTP_201_CREATED)

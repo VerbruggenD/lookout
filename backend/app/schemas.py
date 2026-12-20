@@ -150,6 +150,12 @@ class VirtualAccountRead(BaseModel):
     created_at: datetime
 
 
+class VirtualAccountBalance(BaseModel):
+    """Current pot balance derived from its allocation ledger."""
+
+    balance_cents: int
+
+
 class PotAllocationCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     virtual_account_id: int = Field(gt=0)
