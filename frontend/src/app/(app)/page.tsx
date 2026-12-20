@@ -6,6 +6,8 @@ import { useAuth } from "@/components/auth-provider";
 import { BalanceChart } from "@/components/balance-chart";
 import {
   fetchProjection,
+  fetchAgendaEntries,
+  type AgendaEntry,
   type ProjectionExclusionReason,
   type ProjectionGranularity,
   type ProjectionParams,
@@ -59,6 +61,7 @@ function Dashboard() {
   const [form, setForm] = useState<DashboardForm>(initialForm);
   const [query, setQuery] = useState<ProjectionParams>(initialQuery);
   const [projection, setProjection] = useState<ProjectionResponse | null>(null);
+  const [agenda, setAgenda] = useState<AgendaEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -67,8 +70,8 @@ function Dashboard() {
     let cancelled = false;
     (async () => {
       try {
-        const result = await fetchProjection(query);
-        if (!cancelled) setProjection(result);
+        const [result, entries] = await Promise.all([fetchProjection(query), fetchAgendaEntries({ from_date: query.start_date, to_date: query.end_date })]);
+        if (!cancelled) { setProjection(result); setAgenda(entries); }
       } catch (requestError) {
         if (!cancelled) {
           setProjection(null);
@@ -268,6 +271,18 @@ function Dashboard() {
           </button>
         </div>
       </form>
+
+      <section aria-label="Agenda timeline" className="rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="font-semibold">Agenda timeline</h2>
+        {agenda.length ? <ol className="mt-3 space-y-2 border-l border-slate-200 pl-4">
+          {agenda.map((entry) => <li key={entry.id} className="relative text-sm">
+            <span className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-indigo-500" />
+            <time className="font-medium text-slate-500" dateTime={entry.date}>{entry.date}</time>
+            <span className="ml-2 font-medium">{entry.title}</span>
+            {entry.notes ? <p className="text-slate-500">{entry.notes}</p> : null}
+          </li>)}
+        </ol> : <p className="mt-2 text-sm text-slate-500">No agenda markers in this date range.</p>}
+      </section>
 
       {error ? (
         <p role="alert" className="text-sm text-red-600">

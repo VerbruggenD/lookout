@@ -197,6 +197,24 @@ export type ProjectionParams = {
   floor_cents?: number;
 };
 
+export type AgendaEntry = { id: number; title: string; date: string; notes: string | null };
+export type AgendaEntryInput = { title: string; date: string; notes?: string | null };
+export function fetchAgendaEntries(params: { from_date?: string; to_date?: string } = {}): Promise<AgendaEntry[]> {
+  const query = new URLSearchParams();
+  if (params.from_date) query.set("from_date", params.from_date);
+  if (params.to_date) query.set("to_date", params.to_date);
+  return apiFetch<AgendaEntry[]>(`/api/agenda-entries${query.size ? `?${query}` : ""}`);
+}
+export function createAgendaEntry(input: AgendaEntryInput): Promise<AgendaEntry> {
+  return apiFetch<AgendaEntry>("/api/agenda-entries", jsonRequest("POST", input));
+}
+export function updateAgendaEntry(id: number, input: Partial<AgendaEntryInput>): Promise<AgendaEntry> {
+  return apiFetch<AgendaEntry>(`/api/agenda-entries/${id}`, jsonRequest("PATCH", input));
+}
+export function deleteAgendaEntry(id: number): Promise<void> {
+  return apiFetch<void>(`/api/agenda-entries/${id}`, { method: "DELETE" });
+}
+
 type ValidationDetail = string | Array<{ msg?: string }>;
 
 async function throwApiError(response: Response): Promise<never> {
