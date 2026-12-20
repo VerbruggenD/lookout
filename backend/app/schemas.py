@@ -150,6 +150,26 @@ class VirtualAccountRead(BaseModel):
     created_at: datetime
 
 
+class PotAllocationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    virtual_account_id: int = Field(gt=0)
+    date: date
+    amount_cents: int = Field(gt=0)
+    kind: Literal["allocate", "release"]
+    note: str | None = None
+
+
+class PotAllocationRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    virtual_account_id: int
+    date: date
+    amount_cents: int
+    kind: Literal["allocate", "release"]
+    note: str | None
+    created_at: datetime
+
+
 class SnapshotSource(StrEnum):
     """Where a balance snapshot came from."""
 
