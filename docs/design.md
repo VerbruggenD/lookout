@@ -84,7 +84,9 @@ The projection is computed, never stored as truth:
 
 An agenda entry is a dated item in one generic list. It is either a plain marker (a milestone such as "loan approved") or it carries a **goal**: a condition the forecast must meet on or by that date.
 
-- **Goal types:** *pot target* (a virtual account reaches an amount), *cash check* (a pot or the unallocated money covers a payment on its due date, such as the 10% to the makelaar), and *floor* (a balance never drops below an amount during a period).
+- **Goal types:** *pot target* (a virtual account reaches an amount), *cash check* (a pot or the unallocated remainder of a specified backing account covers a payment on its due date, such as the 10% to the makelaar), and *floor* (a balance never drops below an amount during a period).
+- **Cash-check and floor source:** each `cash_check` or `floor` goal uses exactly one source: a virtual pot identified by `target_virtual_account_id`, or the unallocated remainder of a backing account identified by `target_account_id`. For the unallocated remainder source, `target_account_id` supplies backing-account context only; it does not mean or refer to the account's total balance.
+- **Pot target:** a `pot_target` goal requires `target_virtual_account_id` to identify the virtual account being measured.
 - **Margin:** every goal shows its margin (projected minus target, in euro) and, when short, the extra monthly saving that would close the gap.
 - **Scenario-bound:** entries move with the scenario, so shifting the akte date shifts every goal attached to it.
 - **House template:** a reusable template pre-creates the chain from section 1 with placeholder amounts.
@@ -229,7 +231,7 @@ Pots are not bank facts, so they get their own tables. They split a real balance
 - `forecast_overrides` (id, item\_id, occurrence\_date, action: skip | move | change, new\_date, new\_amount\_cents)
 - `forecast_matches` (id, item\_id, occurrence\_date, transaction\_id): the **only** link between plan and reality
 - `allocation_rules` (id, scenario\_id, virtual\_account\_id, source\_item\_id, mode: fixed | percent, value, start\_date, end\_date): planned money flowing into a pot, e.g. 10% of each salary. For `fixed`, `value` is a positive integer number of cents. For `percent`, it is a positive integer number of basis points from 1 to 10000 (10000 = 100.00%).
-- `agenda_entries` (id, scenario\_id, title, date, notes, goal\_type: none | pot\_target | cash\_check | floor, target\_virtual\_account\_id, target\_account\_id, goal\_amount\_cents, window\_start, window\_end, priority): priority defaults to 0 and is bounded to 0..100; higher integers are evaluated and shown first.
+- `agenda_entries` (id, scenario\_id, title, date, notes, goal\_type: none | pot\_target | cash\_check | floor, target\_virtual\_account\_id, target\_account\_id, goal\_amount\_cents, window\_start, window\_end, priority): `pot_target` requires `target_virtual_account_id`; `cash_check` and `floor` each select exactly one source, either `target_virtual_account_id` for a pot or `target_account_id` for that account's unallocated remainder. For the latter, `target_account_id` is backing-account context only and never means the total account balance. Priority defaults to 0 and is bounded to 0..100; higher integers are evaluated and shown first.
 
 Because forecast tables never reference ledger tables except through `forecast_matches`, you can wipe or duplicate a scenario at will without touching real data.
 
