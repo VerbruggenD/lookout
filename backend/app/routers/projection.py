@@ -10,7 +10,7 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import case, func, select
+from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.allocation_math import AllocationProjection
@@ -158,12 +158,30 @@ async def get_projection(
     )
     balance_rows = (
         await session.execute(
-            select(PotAllocation.virtual_account_id, func.sum(allocation_amount)).group_by(
-                PotAllocation.virtual_account_id
-            )
+            select(
+                PotAllocation.virtual_account_id, PotAllocation.date, allocation_amount
+            ).order_by(PotAllocation.date, PotAllocation.id)
         )
     ).all()
-    pot_balances = {pot_id: int(total) for pot_id, total in balance_rows}
+    account_points = {entry.account_id: entry.points for entry in result.accounts}
+    pot_points: dict[int, list[ProjectionPointRead]] = {}
+    rows_by_pot: dict[int, list[tuple[date, int]]] = {}
+    for pot_id, allocation_date, amount in balance_rows:
+        rows_by_pot.setdefault(pot_id, []).append((allocation_date, int(amount)))
+    pot_balances: dict[int, int] = {}
+    for pot in virtual_accounts:
+        entries = rows_by_pot.get(pot.id, [])
+        total = sum(amount for _, amount in entries)
+        pot_balances[pot.id] = total
+        points = []
+        balance = 0
+        index = 0
+        for account_point in account_points.get(pot.backing_account_id, []):
+            while index < len(entries) and entries[index][0] <= account_point.date:
+                balance += entries[index][1]
+                index += 1
+            points.append(ProjectionPointRead(date=account_point.date, balance_cents=balance))
+        pot_points[pot.id] = points
 
     return ProjectionRead(
         start_date=start_date,
@@ -192,7 +210,7 @@ async def get_projection(
                 backing_account_id=pot.backing_account_id,
                 backing_account_name=names[pot.backing_account_id],
                 balance_cents=pot_balances.get(pot.id, 0),
-                points=[],
+                points=pot_points[pot.id],
             )
             for pot in virtual_accounts
         ],

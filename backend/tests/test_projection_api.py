@@ -431,12 +431,17 @@ def test_projection_includes_pot_ledger_balance_and_backing_account(clean_databa
         )
         assert response.status_code == 201, response.text
         pot_id = response.json()["id"]
-        for kind, amount in (("allocate", 12_500), ("allocate", 2_500), ("release", 4_000)):
+        for entry_date, kind, amount in (
+            ("2025-12-31", "allocate", 12_500),
+            ("2026-01-05", "allocate", 2_500),
+            ("2026-01-12", "release", 4_000),
+            ("2026-01-20", "allocate", 8_000),
+        ):
             allocation = client.post(
                 "/api/pot-allocations",
                 json={
                     "virtual_account_id": pot_id,
-                    "date": "2026-01-02",
+                    "date": entry_date,
                     "kind": kind,
                     "amount_cents": amount,
                 },
@@ -450,7 +455,11 @@ def test_projection_includes_pot_ledger_balance_and_backing_account(clean_databa
                 "backing_account_id": backing_id,
                 "backing_account_name": "Pot backing",
                 "balance_cents": 11_000,
-                "points": [],
+                "points": [
+                    {"date": "2026-01-01", "balance_cents": 12_500},
+                    {"date": "2026-01-08", "balance_cents": 15_000},
+                    {"date": "2026-01-15", "balance_cents": 11_000},
+                ],
             }
         ]
         assert body["unallocated_points"] == []
