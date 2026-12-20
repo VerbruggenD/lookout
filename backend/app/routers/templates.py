@@ -315,6 +315,8 @@ async def _replace_owned_records(
                         or_(
                             AllocationRule.template_application_id.is_(None),
                             AllocationRule.template_application_id != application_id,
+                            AllocationRule.template_key.is_(None),
+                            AllocationRule.template_key != template_key,
                         ),
                     )
                 )
@@ -381,6 +383,8 @@ async def _replace_owned_records(
                     or_(
                         AllocationRule.template_application_id.is_(None),
                         AllocationRule.template_application_id != application_id,
+                        AllocationRule.template_key.is_(None),
+                        AllocationRule.template_key != template_key,
                     ),
                 )
             )
@@ -390,6 +394,8 @@ async def _replace_owned_records(
                     or_(
                         AgendaEntry.template_application_id.is_(None),
                         AgendaEntry.template_application_id != application_id,
+                        AgendaEntry.template_key.is_(None),
+                        AgendaEntry.template_key != template_key,
                     ),
                 )
             )
@@ -399,12 +405,13 @@ async def _replace_owned_records(
                     or_(
                         PotAllocation.template_application_id.is_(None),
                         PotAllocation.template_application_id != application_id,
+                        PotAllocation.template_key.is_(None),
+                        PotAllocation.template_key != template_key,
                     ),
                 )
             )
             if not any((shared_application, shared_rule, shared_agenda, shared_allocation)):
                 await session.delete(pot)
-            await session.delete(pot)
 
 
 @router.post("/preview", response_model=TemplatePreview)

@@ -238,7 +238,8 @@ evenly spaced cumulative `pot_target` milestones from zero toward the target;
 separate applications may target the same existing pot. A home-cost application
 creates or reuses the pot, adds dated expense forecasts, and may attach a fixed
 allocation rule to an existing recurring source forecast item. Its payday
-`cash_check` goal records a zero-balance assessment for the selected real account.
+`cash_check` goal records an exact zero-balance assessment for the selected
+virtual savings pot. A positive or negative pot balance does not pass.
 
 Every template-created row carries a template key and application ID. Replace
 is allowed only after `replace_confirmed=true` and removes only rows owned by

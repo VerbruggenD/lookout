@@ -383,6 +383,11 @@ async def get_projection(
             due_date=entry.date,
             window_start=entry.window_start,
             window_end=entry.window_end,
+            exact_match=(
+                entry.goal_type == "cash_check"
+                and entry.target_kind == "pot"
+                and entry.goal_amount_cents == 0
+            ),
         )
         evaluation = evaluate_goal(
             goal_spec,

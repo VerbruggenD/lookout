@@ -41,6 +41,22 @@ def test_due_date_goal_types(goal_type: GoalType, balances: int, margin: int) ->
     assert result.expected.passed is (margin >= 0)
 
 
+@pytest.mark.parametrize(
+    ("balance", "passed"),
+    [(0, True), (1, False), (-1, False)],
+)
+def test_exact_zero_cash_check_requires_zero_pot_balance(balance: int, passed: bool) -> None:
+    spec = GoalSpec("cash_check", 0, DUE, exact_match=True)
+    result = evaluate_goal(
+        spec,
+        series((DUE, balance)),
+        series((DUE, balance)),
+        series((DUE, balance)),
+    )
+    assert result.expected.passed is passed
+    assert result.expected.margin_cents == balance
+
+
 def test_floor_uses_minimum_inside_inclusive_window() -> None:
     start, end = date(2027, 6, 1), date(2027, 6, 30)
     spec = GoalSpec("floor", 500, None, start, end)

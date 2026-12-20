@@ -34,6 +34,7 @@ class GoalSpec:
     due_date: date | None
     window_start: date | None = None
     window_end: date | None = None
+    exact_match: bool = False
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,8 @@ def _evaluate_case(spec: GoalSpec, points: tuple[BalancePoint, ...]) -> CaseResu
     if value is None:
         return CaseResult(None, False)
     margin = value - spec.target_cents
+    if spec.exact_match:
+        return CaseResult(margin, value == spec.target_cents)
     return CaseResult(margin, margin >= 0)
 
 
