@@ -32,7 +32,24 @@ def test_priority_outside_range_is_rejected(priority: int) -> None:
 @pytest.mark.parametrize(
     "fields",
     [
-        {"goal_type": "pot_target", "target_virtual_account_id": 2, "goal_amount_cents": 500},
+        {
+            "goal_type": "pot_target",
+            "target_kind": "pot",
+            "target_virtual_account_id": 2,
+            "goal_amount_cents": 500,
+        },
+        {
+            "goal_type": "cash_check",
+            "target_kind": "pot",
+            "target_virtual_account_id": 2,
+            "goal_amount_cents": 500,
+        },
+        {
+            "goal_type": "floor",
+            "target_kind": "pot",
+            "target_virtual_account_id": 2,
+            "goal_amount_cents": 500,
+        },
         {"goal_type": "cash_check", "target_account_id": 3, "goal_amount_cents": 500},
         {"goal_type": "floor", "target_account_id": 3, "goal_amount_cents": 500},
     ],
@@ -46,7 +63,28 @@ def test_goal_shapes_are_valid(fields: dict[str, object]) -> None:
     [
         {"goal_type": "pot_target"},
         {"goal_type": "pot_target", "target_virtual_account_id": 2},
+        {
+            "goal_type": "pot_target",
+            "target_kind": "unallocated",
+            "target_virtual_account_id": 2,
+            "goal_amount_cents": 500,
+        },
+        {
+            "goal_type": "pot_target",
+            "target_kind": "pot",
+            "target_account_id": 3,
+            "target_virtual_account_id": 2,
+            "goal_amount_cents": 500,
+        },
         {"goal_type": "cash_check", "target_account_id": 3},
+        {
+            "goal_type": "cash_check",
+            "target_kind": "pot",
+            "target_account_id": 3,
+            "target_virtual_account_id": 2,
+            "goal_amount_cents": 500,
+        },
+        {"goal_type": "floor", "target_kind": "pot", "goal_amount_cents": 500},
         {
             "goal_type": "floor",
             "target_account_id": 3,

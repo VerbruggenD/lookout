@@ -244,6 +244,7 @@ class AgendaEntry(Base):
     __tablename__ = "agenda_entries"
     __table_args__ = (
         CheckConstraint("length(trim(title)) > 0", name="title_not_empty"),
+        CheckConstraint("target_kind IN ('pot', 'unallocated')", name="target_kind"),
         CheckConstraint(
             "goal_type IN ('none', 'pot_target', 'cash_check', 'floor')", name="goal_type"
         ),
@@ -259,9 +260,13 @@ class AgendaEntry(Base):
             "(goal_type = 'none' AND target_virtual_account_id IS NULL "
             "AND target_account_id IS NULL AND goal_amount_cents IS NULL) OR "
             "(goal_type = 'pot_target' AND target_virtual_account_id IS NOT NULL "
-            "AND target_account_id IS NULL AND goal_amount_cents IS NOT NULL) OR "
-            "(goal_type IN ('cash_check', 'floor') AND target_virtual_account_id IS NULL "
-            "AND target_account_id IS NOT NULL AND goal_amount_cents IS NOT NULL)",
+            "AND target_kind = 'pot' AND target_account_id IS NULL "
+            "AND goal_amount_cents IS NOT NULL) OR "
+            "(goal_type IN ('cash_check', 'floor') AND goal_amount_cents IS NOT NULL AND "
+            "((target_kind = 'pot' AND target_virtual_account_id IS NOT NULL "
+            "AND target_account_id IS NULL) OR "
+            "(target_kind = 'unallocated' AND target_virtual_account_id IS NULL "
+            "AND target_account_id IS NOT NULL)))",
             name="goal_fields",
         ),
     )
@@ -272,6 +277,9 @@ class AgendaEntry(Base):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     goal_type: Mapped[str] = mapped_column(
         String(20), nullable=False, default="none", server_default=text("'none'")
+    )
+    target_kind: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="unallocated", server_default=text("'unallocated'")
     )
     target_virtual_account_id: Mapped[int | None] = mapped_column(
         ForeignKey("virtual_accounts.id", ondelete="RESTRICT"), nullable=True

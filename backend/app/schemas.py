@@ -508,6 +508,7 @@ class AgendaEntryFields(BaseModel):
     date: dt.date
     notes: str | None = None
     goal_type: Literal["none", "pot_target", "cash_check", "floor"] = "none"
+    target_kind: Literal["pot", "unallocated"] = "unallocated"
     target_virtual_account_id: int | None = Field(default=None, gt=0)
     target_account_id: int | None = Field(default=None, gt=0)
     goal_amount_cents: int | None = Field(default=None, gt=0)
@@ -522,21 +523,33 @@ class AgendaEntryFields(BaseModel):
         valid = (
             (
                 self.goal_type == "none"
+                and self.target_kind == "unallocated"
                 and self.target_virtual_account_id is None
                 and self.target_account_id is None
                 and self.goal_amount_cents is None
             )
             or (
                 self.goal_type == "pot_target"
+                and self.target_kind == "pot"
                 and self.target_virtual_account_id is not None
                 and self.target_account_id is None
                 and self.goal_amount_cents is not None
             )
             or (
                 self.goal_type in ("cash_check", "floor")
-                and self.target_virtual_account_id is None
-                and self.target_account_id is not None
                 and self.goal_amount_cents is not None
+                and (
+                    (
+                        self.target_kind == "pot"
+                        and self.target_virtual_account_id is not None
+                        and self.target_account_id is None
+                    )
+                    or (
+                        self.target_kind == "unallocated"
+                        and self.target_virtual_account_id is None
+                        and self.target_account_id is not None
+                    )
+                )
             )
         )
         if not valid:
@@ -562,6 +575,7 @@ class AgendaEntryUpdate(BaseModel):
     date: dt.date | None = None
     notes: str | None = None
     goal_type: Literal["none", "pot_target", "cash_check", "floor"] | None = None
+    target_kind: Literal["pot", "unallocated"] | None = None
     target_virtual_account_id: int | None = None
     target_account_id: int | None = None
     goal_amount_cents: int | None = None
@@ -587,6 +601,7 @@ class AgendaEntryRead(BaseModel):
     date: dt.date
     notes: str | None
     goal_type: str
+    target_kind: Literal["pot", "unallocated"]
     target_virtual_account_id: int | None
     target_account_id: int | None
     goal_amount_cents: int | None
