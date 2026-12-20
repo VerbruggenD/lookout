@@ -26,6 +26,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Link href="/pots" className="hover:text-slate-900">
                   Pots
                 </Link>
+                <Link href="/allocation-rules" className="hover:text-slate-900">
+                  Allocation rules
+                </Link>
                 <Link href="/forecast" className="hover:text-slate-900">
                   Forecast
                 </Link>
