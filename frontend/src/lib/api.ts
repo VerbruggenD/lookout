@@ -151,6 +151,52 @@ export type ForecastItemFilters = {
   kind?: ForecastKind;
 };
 
+export type ProjectionGranularity = "daily" | "weekly";
+
+export type ProjectionExclusionReason =
+  | "account_balance_unknown"
+  | "transfer_source_balance_unknown"
+  | "transfer_target_balance_unknown";
+
+export type ProjectionPoint = {
+  date: string;
+  balance_cents: number;
+};
+
+export type ProjectionAccount = {
+  account_id: number;
+  name: string;
+  points: ProjectionPoint[];
+  min_balance_cents: number;
+  min_balance_date: string;
+  first_below_floor_date: string | null;
+};
+
+export type ProjectionExcludedItem = {
+  item_id: number;
+  reason: ProjectionExclusionReason;
+};
+
+export type ProjectionResponse = {
+  start_date: string;
+  end_date: string;
+  granularity: ProjectionGranularity;
+  floor_cents: number;
+  accounts: ProjectionAccount[];
+  combined_points: ProjectionPoint[];
+  combined_min_balance_cents: number | null;
+  combined_min_balance_date: string | null;
+  combined_first_below_floor_date: string | null;
+  excluded: ProjectionExcludedItem[];
+};
+
+export type ProjectionParams = {
+  start_date: string;
+  end_date: string;
+  granularity?: ProjectionGranularity;
+  floor_cents?: number;
+};
+
 type ValidationDetail = string | Array<{ msg?: string }>;
 
 async function throwApiError(response: Response): Promise<never> {
@@ -284,6 +330,19 @@ export function updateForecastItem(
 
 export function deleteForecastItem(id: number): Promise<void> {
   return apiFetch<void>(`/api/forecast-items/${id}`, { method: "DELETE" });
+}
+
+export function fetchProjection(params: ProjectionParams): Promise<ProjectionResponse> {
+  const query = new URLSearchParams();
+  query.set("start_date", params.start_date);
+  query.set("end_date", params.end_date);
+  if (params.granularity !== undefined) {
+    query.set("granularity", params.granularity);
+  }
+  if (params.floor_cents !== undefined) {
+    query.set("floor_cents", String(params.floor_cents));
+  }
+  return apiFetch<ProjectionResponse>(`/api/projection?${query.toString()}`);
 }
 
 export async function login(email: string, password: string): Promise<void> {

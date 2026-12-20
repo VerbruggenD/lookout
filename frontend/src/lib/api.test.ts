@@ -11,6 +11,7 @@ import {
   fetchAccounts,
   fetchBalances,
   fetchForecastItems,
+  fetchProjection,
   fetchUsers,
   login,
   updateAccount,
@@ -449,5 +450,99 @@ describe("forecast items API", () => {
         start_date: "2026-01-01",
       }),
     ).rejects.toThrow("Value error, transfer_to_account_id is required for transfers");
+  });
+});
+
+describe("projection API", () => {
+  const projection = {
+    start_date: "2026-01-01",
+    end_date: "2026-03-31",
+    granularity: "daily" as const,
+    floor_cents: 0,
+    accounts: [
+      {
+        account_id: 1,
+        name: "Main checking",
+        points: [
+          { date: "2026-01-01", balance_cents: 100000 },
+          { date: "2026-01-02", balance_cents: 120000 },
+        ],
+        min_balance_cents: 100000,
+        min_balance_date: "2026-01-01",
+        first_below_floor_date: null,
+      },
+    ],
+    combined_points: [
+      { date: "2026-01-01", balance_cents: 100000 },
+      { date: "2026-01-02", balance_cents: 120000 },
+    ],
+    combined_min_balance_cents: 100000,
+    combined_min_balance_date: "2026-01-01",
+    combined_first_below_floor_date: null,
+    excluded: [{ item_id: 7, reason: "account_balance_unknown" as const }],
+  };
+
+  it("fetches the projection with required query parameters", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify(projection), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      fetchProjection({ start_date: "2026-01-01", end_date: "2026-03-31" }),
+    ).resolves.toEqual(projection);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projection?start_date=2026-01-01&end_date=2026-03-31",
+      expect.objectContaining({ credentials: "include" }),
+    );
+    expect(fetchMock.mock.calls[0][1]).not.toHaveProperty("method");
+  });
+
+  it("includes granularity and floor when defined, including zero", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(projection), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(projection), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchProjection({
+      start_date: "2026-01-01",
+      end_date: "2026-03-31",
+      granularity: "weekly",
+      floor_cents: 25000,
+    });
+    await fetchProjection({
+      start_date: "2026-01-01",
+      end_date: "2026-03-31",
+      granularity: "daily",
+      floor_cents: 0,
+    });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/projection?start_date=2026-01-01&end_date=2026-03-31&granularity=weekly&floor_cents=25000",
+      expect.objectContaining({ credentials: "include" }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/projection?start_date=2026-01-01&end_date=2026-03-31&granularity=daily&floor_cents=0",
+      expect.objectContaining({ credentials: "include" }),
+    );
+  });
+
+  it("surfaces projection error details", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ detail: "projection window must not exceed 3660 days" }),
+          { status: 422 },
+        ),
+      ),
+    );
+
+    await expect(
+      fetchProjection({ start_date: "2016-01-01", end_date: "2026-12-31" }),
+    ).rejects.toThrow("projection window must not exceed 3660 days");
   });
 });
