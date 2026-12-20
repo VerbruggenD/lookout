@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.allocation_math import AllocationProjection
 from app.auth import current_user
 from app.balances import derive_current_balance
 from app.db import get_session
@@ -34,6 +35,7 @@ from app.schemas import (
     ProjectionExclusionReason,
     ProjectionGranularity,
     ProjectionPointRead,
+    ProjectionPotRead,
     ProjectionRead,
     RecurrenceRule,
 )
@@ -74,6 +76,26 @@ def _to_point_reads(points: Sequence[ProjectionPoint]) -> list[ProjectionPointRe
     return [
         ProjectionPointRead(date=point.date, balance_cents=point.balance_cents) for point in points
     ]
+
+
+def _allocation_projection_reads(
+    allocation: AllocationProjection,
+) -> tuple[list[ProjectionPotRead], list[ProjectionPointRead]]:
+    pots = [
+        ProjectionPotRead(
+            virtual_account_id=pot.virtual_account_id,
+            points=[
+                ProjectionPointRead(date=point.date, balance_cents=point.balance_cents)
+                for point in pot.points
+            ],
+        )
+        for pot in allocation.pots
+    ]
+    unallocated = [
+        ProjectionPointRead(date=point.date, balance_cents=point.balance_cents)
+        for point in allocation.unallocated
+    ]
+    return pots, unallocated
 
 
 @router.get("", response_model=ProjectionRead)
@@ -143,6 +165,8 @@ async def get_projection(
         combined_min_balance_cents=result.combined_min_balance_cents,
         combined_min_balance_date=result.combined_min_balance_date,
         combined_first_below_floor_date=result.combined_first_below_floor_date,
+        pots=[],
+        unallocated_points=[],
         excluded=[
             ProjectionExcludedItemRead(
                 item_id=entry.item_id,

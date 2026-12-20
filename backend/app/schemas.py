@@ -474,6 +474,13 @@ class ProjectionAccountRead(BaseModel):
     first_below_floor_date: date | None
 
 
+class ProjectionPotRead(BaseModel):
+    """Projected planned balance series for one virtual pot."""
+
+    virtual_account_id: int
+    points: list[ProjectionPointRead]
+
+
 class ProjectionExcludedItemRead(BaseModel):
     """A forecast item that could not be projected, with a machine-readable reason."""
 
@@ -497,6 +504,8 @@ class ProjectionRead(BaseModel):
     combined_min_balance_date: date | None
     combined_first_below_floor_date: date | None
     excluded: list[ProjectionExcludedItemRead]
+    pots: list[ProjectionPotRead]
+    unallocated_points: list[ProjectionPointRead]
 
 
 AgendaTitle = Annotated[
