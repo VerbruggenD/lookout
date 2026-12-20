@@ -116,6 +116,40 @@ class AccountRead(BaseModel):
     created_at: datetime
 
 
+class VirtualAccountKind(StrEnum):
+    SAVINGS = "savings"
+    SPENDING = "spending"
+
+
+VirtualAccountName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+]
+
+
+class VirtualAccountCreate(BaseModel):
+    backing_account_id: int
+    name: VirtualAccountName
+    kind: VirtualAccountKind
+    is_active: bool = True
+
+
+class VirtualAccountUpdate(BaseModel):
+    backing_account_id: int | None = None
+    name: VirtualAccountName | None = None
+    kind: VirtualAccountKind | None = None
+    is_active: bool | None = None
+
+
+class VirtualAccountRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    backing_account_id: int
+    name: str
+    kind: VirtualAccountKind
+    is_active: bool
+    created_at: datetime
+
+
 class SnapshotSource(StrEnum):
     """Where a balance snapshot came from."""
 

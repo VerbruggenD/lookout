@@ -10,7 +10,15 @@ from starlette.types import ExceptionHandler
 from app.auth import auth_backend, ensure_bootstrap_admin, fastapi_users
 from app.config import get_settings
 from app.rate_limit import limit_login_router, limiter
-from app.routers import accounts, agenda_entries, balances, forecast_items, projection, users
+from app.routers import (
+    accounts,
+    agenda_entries,
+    balances,
+    forecast_items,
+    projection,
+    users,
+    virtual_accounts,
+)
 
 
 @asynccontextmanager
@@ -51,4 +59,5 @@ app.include_router(balances.router)
 app.include_router(accounts.router)
 app.include_router(forecast_items.router)
 app.include_router(agenda_entries.router)
+app.include_router(virtual_accounts.router)
 app.include_router(projection.router)
