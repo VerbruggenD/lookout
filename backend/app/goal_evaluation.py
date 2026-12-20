@@ -1,8 +1,19 @@
 """Pure evaluation of a goal against pessimistic, expected, and optimistic balances."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Literal
+
+from app.projection import (
+    AccountBalance,
+    ForecastAmountCase,
+    ForecastItemInput,
+    ProjectionPoint,
+    ProjectionWindow,
+    apply_forecast_amount_case,
+    project_balances,
+)
 
 CaseName = Literal["pessimistic", "expected", "optimistic"]
 Rating = Literal["On track", "Likely", "At risk", "Off track"]
@@ -37,6 +48,15 @@ class GoalEvaluation:
     optimistic: CaseResult
     rating: Rating
     extra_monthly_saving_cents: int
+
+    @property
+    def cases(self) -> tuple[tuple[CaseName, CaseResult], ...]:
+        """Return case results in pessimistic, expected, optimistic order."""
+        return (
+            ("pessimistic", self.pessimistic),
+            ("expected", self.expected),
+            ("optimistic", self.optimistic),
+        )
 
 
 def _at(points: tuple[BalancePoint, ...], day: date) -> int | None:
@@ -99,3 +119,41 @@ def evaluate_goal(
         months = max(0, (end.year - today.year) * 12 + end.month - today.month)
     monthly = (shortfall + months - 1) // months if months else 0
     return GoalEvaluation(p, e, o, rating, monthly)
+
+
+def _balance_points(points: Sequence[ProjectionPoint]) -> tuple[BalancePoint, ...]:
+    return tuple(BalancePoint(point.date, point.balance_cents) for point in points)
+
+
+def evaluate_goal_cases(
+    spec: GoalSpec,
+    accounts: Sequence[AccountBalance],
+    items: Sequence[ForecastItemInput],
+    window: ProjectionWindow,
+) -> GoalEvaluation:
+    """Apply forecast bounds and evaluate one goal across all three projection cases.
+
+    The original immutable inputs are never changed. Results use the projected
+    combined balance series and are ordered pessimistic, expected, optimistic.
+    """
+    projected: dict[ForecastAmountCase, tuple[BalancePoint, ...]] = {}
+    for amount_case in (
+        ForecastAmountCase.PESSIMISTIC,
+        ForecastAmountCase.EXPECTED,
+        ForecastAmountCase.OPTIMISTIC,
+    ):
+        transformed = apply_forecast_amount_case(items, amount_case)
+        result = project_balances(accounts, transformed, window)
+        projected[amount_case] = _balance_points(result.combined_points)
+
+    return evaluate_goal(
+        spec,
+        projected[ForecastAmountCase.PESSIMISTIC],
+        projected[ForecastAmountCase.EXPECTED],
+        projected[ForecastAmountCase.OPTIMISTIC],
+    )
+
+
+# Descriptive aliases keep the pure helper discoverable without changing its contract.
+evaluate_goal_across_cases = evaluate_goal_cases
+evaluate_goal_for_projection_cases = evaluate_goal_cases

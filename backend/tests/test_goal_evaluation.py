@@ -2,7 +2,20 @@ from datetime import date
 
 import pytest
 
-from app.goal_evaluation import BalancePoint, GoalSpec, GoalType, evaluate_goal
+from app.goal_evaluation import (
+    BalancePoint,
+    GoalSpec,
+    GoalType,
+    evaluate_goal,
+    evaluate_goal_cases,
+)
+from app.projection import (
+    AccountBalance,
+    ForecastItemInput,
+    ForecastKind,
+    Granularity,
+    ProjectionWindow,
+)
 
 
 def series(*values: tuple[date, int]) -> tuple[BalancePoint, ...]:
@@ -79,3 +92,74 @@ def test_missing_target_due_date_or_series_fails_with_unknown_margin() -> None:
         assert result.expected.margin_cents is None
         assert not result.expected.passed
         assert result.rating == "Off track"
+
+
+def test_evaluate_goal_cases_uses_pessimistic_expected_optimistic_order() -> None:
+    due = date(2027, 6, 15)
+    spec = GoalSpec("pot_target", 1000, due)
+    accounts = (AccountBalance(account_id=1, balance_cents=1000, as_of_date=date(2027, 1, 1)),)
+    income = ForecastItemInput(
+        id=1,
+        account_id=1,
+        kind=ForecastKind.INCOME,
+        amount_cents=1000,
+        start_date=due,
+        amount_low_cents=800,
+        amount_high_cents=1200,
+    )
+    expense = ForecastItemInput(
+        id=2,
+        account_id=1,
+        kind=ForecastKind.EXPENSE,
+        amount_cents=1000,
+        start_date=due,
+        amount_low_cents=800,
+        amount_high_cents=1200,
+    )
+    items = (income, expense)
+    window = ProjectionWindow(
+        start_date=date(2027, 6, 15),
+        end_date=date(2027, 6, 15),
+        granularity=Granularity.DAILY,
+    )
+
+    result = evaluate_goal_cases(spec, accounts, items, window)
+
+    assert tuple(name for name, _ in result.cases) == (
+        "pessimistic",
+        "expected",
+        "optimistic",
+    )
+    assert tuple(case.margin_cents for _, case in result.cases) == (-400, 0, 400)
+    assert tuple(case.passed for _, case in result.cases) == (False, True, True)
+    assert result.rating == "Likely"
+
+
+def test_evaluate_goal_cases_missing_bounds_and_no_mutation() -> None:
+    due = date(2027, 6, 15)
+    spec = GoalSpec("cash_check", 1000, due)
+    accounts = (AccountBalance(account_id=1, balance_cents=1000, as_of_date=date(2027, 1, 1)),)
+    income = ForecastItemInput(
+        id=1,
+        account_id=1,
+        kind=ForecastKind.INCOME,
+        amount_cents=1000,
+        start_date=due,
+    )
+    expense = ForecastItemInput(
+        id=2,
+        account_id=1,
+        kind=ForecastKind.EXPENSE,
+        amount_cents=1000,
+        start_date=due,
+    )
+    items = (income, expense)
+    before = tuple(items)
+    window = ProjectionWindow(due, due)
+
+    result = evaluate_goal_cases(spec, accounts, items, window)
+
+    assert tuple(case.margin_cents for _, case in result.cases) == (0, 0, 0)
+    assert tuple(case.passed for _, case in result.cases) == (True, True, True)
+    assert items == before
+    assert all(item is original for item, original in zip(items, before, strict=True))
