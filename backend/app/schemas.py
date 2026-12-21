@@ -326,6 +326,20 @@ class ForecastItemFields(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy_names(cls, value: object) -> object:
+        if isinstance(value, dict):
+            normalized = dict(value)
+            if "description" not in normalized and "name" in normalized:
+                normalized["description"] = normalized["name"]
+                normalized.pop("name", None)
+            if "start_date" not in normalized and "date" in normalized:
+                normalized["start_date"] = normalized["date"]
+                normalized.pop("date", None)
+            return normalized
+        return value
+
     account_id: int
     transfer_to_account_id: int | None = None
     kind: ForecastItemKind
@@ -380,6 +394,20 @@ class ForecastItemUpdate(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy_names(cls, value: object) -> object:
+        if isinstance(value, dict):
+            normalized = dict(value)
+            if "description" not in normalized and "name" in normalized:
+                normalized["description"] = normalized["name"]
+                normalized.pop("name", None)
+            if "start_date" not in normalized and "date" in normalized:
+                normalized["start_date"] = normalized["date"]
+                normalized.pop("date", None)
+            return normalized
+        return value
 
     account_id: int | None = None
     transfer_to_account_id: int | None = None
@@ -553,7 +581,7 @@ class AgendaEntryFields(BaseModel):
     goal_amount_cents: int | None = Field(default=None, ge=0)
     window_start: dt.date | None = None
     window_end: dt.date | None = None
-    priority: int = Field(default=0, ge=0, le=100)
+    priority: int = Field(default=0, ge=0, le=100, exclude=True)
 
     @model_validator(mode="after")
     def validate_goal(self) -> "AgendaEntryFields":
@@ -620,7 +648,6 @@ class AgendaEntryUpdate(BaseModel):
     goal_amount_cents: int | None = None
     window_start: dt.date | None = None
     window_end: dt.date | None = None
-    priority: int | None = Field(default=None, ge=0, le=100)
 
     @field_validator("title", "date", mode="before")
     @classmethod

@@ -29,7 +29,6 @@ _UPDATABLE_FIELDS = (
     "goal_amount_cents",
     "window_start",
     "window_end",
-    "priority",
 )
 
 
@@ -88,6 +87,11 @@ async def create_agenda_entry(
     _: Annotated[User, Depends(current_user)],
 ) -> AgendaEntry:
     """Create an agenda entry for any authenticated user."""
+    if "priority" in entry_create.model_fields_set:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="priority is not accepted",
+        )
     entry = AgendaEntry(**entry_create.model_dump())
     session.add(entry)
     await session.commit()

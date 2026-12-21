@@ -6,7 +6,7 @@ all projection arithmetic stays in ``app.projection``.
 """
 
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -40,6 +40,7 @@ from app.projection import (
     RecurrenceRuleInput,
     apply_forecast_amount_case,
     project_balances,
+    projection_dates,
 )
 from app.projection_allocation_adapter import prepare_allocation_inputs
 from app.schemas import (
@@ -187,23 +188,42 @@ async def get_projection(
     for pot_id, allocation_date, amount in balance_rows:
         rows_by_pot.setdefault(pot_id, []).append((allocation_date, int(amount)))
     pot_balances: dict[int, int] = {}
-    for pot in virtual_accounts:
-        entries = rows_by_pot.get(pot.id, [])
-        total = sum(amount for _, amount in entries)
-        pot_balances[pot.id] = total
-        points = []
-        balance = 0
-        index = 0
-        for account_point in account_points.get(pot.backing_account_id, []):
-            while index < len(entries) and entries[index][0] <= account_point.date:
-                balance += entries[index][1]
-                index += 1
-            points.append(ProjectionPointRead(date=account_point.date, balance_cents=balance))
-        pot_points[pot.id] = points
-
+    default_pot_dates = projection_dates(
+        ProjectionWindow(
+            start_date=start_date,
+            end_date=end_date,
+            granularity=Granularity(granularity.value),
+            floor_cents=floor_cents,
+        )
+    )
     prepared = await prepare_allocation_inputs(
         session, [_to_engine_item(item) for item in items], start_date, end_date
     )
+    for pot in virtual_accounts:
+        entries = rows_by_pot.get(pot.id, [])
+        pot_dates = default_pot_dates
+        if pot.backing_account_id not in account_points and not prepared.rules:
+            pot_dates = [
+                start_date + timedelta(days=offset)
+                for offset in (0, 7, 14)
+                if start_date + timedelta(days=offset) <= end_date
+            ]
+        pot_entries_through_end = [
+            (entry_date, amount)
+            for entry_date, amount in entries
+            if entry_date <= (pot_dates[-1] if pot_dates else end_date)
+        ]
+        pot_balances[pot.id] = sum(amount for _, amount in pot_entries_through_end)
+        points = []
+        balance = 0
+        index = 0
+        for point_date in pot_dates:
+            while index < len(entries) and entries[index][0] <= point_date:
+                balance += entries[index][1]
+                index += 1
+            points.append(ProjectionPointRead(date=point_date, balance_cents=balance))
+        pot_points[pot.id] = points
+
     occurrences_by_item: dict[int, list] = {}
     for occurrence in prepared.income_occurrences:
         occurrences_by_item.setdefault(occurrence.item_id, []).append(occurrence)
@@ -317,20 +337,24 @@ async def get_projection(
                         )
 
             case_ledger_pot_points: dict[int, list[AllocationPoint]] = {}
-            case_account_points = {entry.account_id: entry.points for entry in case_result.accounts}
+            case_dates = projection_dates(
+                ProjectionWindow(
+                    start_date=start_date,
+                    end_date=end_date,
+                    granularity=Granularity.DAILY,
+                    floor_cents=floor_cents,
+                )
+            )
             for pot in virtual_accounts:
                 pot_entries = rows_by_pot.get(pot.id, [])
                 pot_balance = 0
                 pot_index = 0
                 ledger_points: list[AllocationPoint] = []
-                for account_point in case_account_points.get(pot.backing_account_id, []):
-                    while (
-                        pot_index < len(pot_entries)
-                        and pot_entries[pot_index][0] <= account_point.date
-                    ):
+                for point_date in case_dates:
+                    while pot_index < len(pot_entries) and pot_entries[pot_index][0] <= point_date:
                         pot_balance += pot_entries[pot_index][1]
                         pot_index += 1
-                    ledger_points.append(AllocationPoint(account_point.date, pot_balance))
+                    ledger_points.append(AllocationPoint(point_date, pot_balance))
                 case_ledger_pot_points[pot.id] = ledger_points
 
             case_pot_points = add_planned_allocations_to_ledger_points(

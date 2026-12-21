@@ -426,6 +426,11 @@ def _point_dates(window: ProjectionWindow) -> list[date]:
     return [window.start_date + timedelta(days=offset) for offset in range(days + 1)]
 
 
+def projection_dates(window: ProjectionWindow) -> list[date]:
+    """Return the sampling dates for a projection window."""
+    return _point_dates(window)
+
+
 def _collect_deltas(
     balances_by_account: dict[int, AccountBalance],
     items: Sequence[ForecastItemInput],

@@ -519,6 +519,11 @@ async def apply_template(
 
     forecast_ids: list[int] = []
     for item_payload in preview["forecast_items"]:
+        item_payload = dict(item_payload)
+        if item_payload.get("start_date") is not None:
+            item_payload["start_date"] = date.fromisoformat(str(item_payload["start_date"]))
+        if item_payload.get("end_date") is not None:
+            item_payload["end_date"] = date.fromisoformat(str(item_payload["end_date"]))
         item = ForecastItem(
             **item_payload,
             template_key=preview["template_key"],
