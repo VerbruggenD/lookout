@@ -11,16 +11,14 @@ from app.auth import auth_backend, ensure_bootstrap_admin, fastapi_users
 from app.config import get_settings
 from app.rate_limit import limit_login_router, limiter
 from app.routers import (
-    accounts,
-    agenda_entries,
-    allocation_rules,
-    balances,
-    forecast_items,
-    pot_allocations,
+    closes,
+    envelopes,
+    milestones,
+    people,
+    planned,
     projection,
-    templates,
+    real_accounts,
     users,
-    virtual_accounts,
 )
 
 
@@ -56,14 +54,5 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, cast(ExceptionHandler, _rate_limit_exceeded_handler))
 app.include_router(api)
 app.include_router(users.router)
-# Mount balances before accounts so /api/accounts/balances is not captured by
-# /api/accounts/{account_id}.
-app.include_router(balances.router)
-app.include_router(accounts.router)
-app.include_router(allocation_rules.router)
-app.include_router(forecast_items.router)
-app.include_router(agenda_entries.router)
-app.include_router(virtual_accounts.router)
-app.include_router(pot_allocations.router)
-app.include_router(projection.router)
-app.include_router(templates.router)
+for module in (people, envelopes, milestones, planned, real_accounts, projection, closes):
+    app.include_router(module.router)
