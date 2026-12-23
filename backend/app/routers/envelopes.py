@@ -48,6 +48,7 @@ async def create_envelope(data: EnvelopeCreate, session: Session, _: CurrentUser
         target_date=data.target_date,
         start_month=month_start(data.start_month) if data.start_month else None,
         opening_balance_cents=data.opening_balance_cents,
+        spend_monthly=data.spend_monthly,
     )
     session.add(envelope)
     await session.commit()
@@ -78,6 +79,8 @@ async def update_envelope(
         )
     except ValueError as error:
         raise planner.bad_request(str(error)) from error
+    if envelope.spend_monthly and envelope.kind != Kind.FIXED_COSTS:
+        raise planner.bad_request("Only fixed costs can be paid out every month")
     await session.commit()
     await session.refresh(envelope)
     current = await planner.balances(session)

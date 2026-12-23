@@ -16,6 +16,7 @@ from app.engine import (
     evaluate_milestone,
     months_between,
     occurrences_in_month,
+    period_of,
     project,
     simulate_month,
     suggested_monthly_cents,
@@ -223,3 +224,48 @@ def test_suggested_monthly_and_month_helpers() -> None:
     assert suggested_monthly_cents(90_000, 0, JAN, date(2026, 12, 1)) == 90_000
     assert months_between(JAN, date(2027, 12, 1)) == 12
     assert add_months(date(2027, 11, 1), 3) == date(2028, 2, 1)
+
+
+def test_period_of_maps_dates_to_budget_months() -> None:
+    assert period_of(date(2027, 1, 9), 10) == date(2026, 12, 1)
+    assert period_of(date(2027, 1, 10), 10) == date(2027, 1, 1)
+    assert period_of(date(2027, 1, 1)) == date(2027, 1, 1)
+
+
+def test_start_day_moves_items_into_the_budget_month() -> None:
+    bill = PlannedItem(1, Direction.OUT, 10_000, date(2027, 2, 5), envelope_id=2)
+    yearly = PlannedItem(2, Direction.OUT, 5_000, date(2027, 1, 3), 2, Repeat.YEARLY)
+
+    jan = simulate_month(JAN, PEOPLE, PLAN, [bill, yearly], start_day=10)
+    feb = simulate_month(date(2027, 2, 1), PEOPLE, PLAN, [bill, yearly], start_day=10)
+
+    assert jan.get(2).spent_cents == 10_000  # type: ignore[union-attr]
+    assert feb.get(2).spent_cents == 0  # type: ignore[union-attr]
+    december = simulate_month(date(2026, 12, 1), PEOPLE, PLAN, [yearly], start_day=10)
+    assert december.get(2).spent_cents == 5_000  # type: ignore[union-attr]
+
+
+def test_purchase_date_and_milestones_follow_the_start_day() -> None:
+    phone = env(
+        3,
+        Kind.ONE_TIME_PURCHASE,
+        Mode.FIXED,
+        25_000,
+        target_cents=90_000,
+        target_month=date(2027, 2, 5),
+    )
+    results = project(JAN, 2, PEOPLE, [phone, BUFFER], [], start_day=10)
+
+    assert [r.envelopes[0].allocated_cents for r in results] == [25_000, 0]
+    rating = evaluate_milestone(results, 3, date(2027, 2, 5), 25_000, start_day=10)
+    assert rating.status is MilestoneStatus.REACHED
+    assert suggested_monthly_cents(90_000, 0, JAN, date(2027, 2, 5), start_day=10) == 90_000
+
+
+def test_monthly_payout_envelopes_spend_what_they_receive() -> None:
+    loan = env(1, Kind.FIXED_COSTS, Mode.FIXED, 145_000, spend_monthly=True)
+    results = project(JAN, 3, PEOPLE, [loan, BUFFER], [])
+
+    assert [r.get(1).end_cents for r in results] == [0, 0, 0]  # type: ignore[union-attr]
+    assert results[0].get(1).spent_cents == 145_000  # type: ignore[union-attr]
+    assert results[-1].total_cents == 3 * (404_500 - 145_000)

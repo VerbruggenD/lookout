@@ -89,12 +89,15 @@ class EnvelopeCreate(BaseModel):
     target_date: dt.date | None = None
     start_month: dt.date | None = None
     opening_balance_cents: Cents = 0
+    spend_monthly: bool = False
 
     @model_validator(mode="after")
     def _rule(self) -> Self:
         if self.rule_mode == Mode.REMAINDER:
             self.rule_value = 0
         check_rule(self.kind, self.rule_mode, self.rule_value, self.target_cents, self.target_date)
+        if self.spend_monthly and self.kind != Kind.FIXED_COSTS:
+            raise ValueError("only fixed costs can be paid out every month")
         return self
 
 
@@ -107,6 +110,7 @@ class EnvelopeUpdate(BaseModel):
     target_date: dt.date | None = None
     start_month: dt.date | None = None
     opening_balance_cents: Cents | None = None
+    spend_monthly: bool | None = None
 
 
 class EnvelopeRead(ORM):
@@ -122,6 +126,7 @@ class EnvelopeRead(ORM):
     start_month: dt.date | None
     opening_balance_cents: int
     is_archived: bool
+    spend_monthly: bool
     balance_cents: int = 0
     locked: bool = False
 
@@ -228,6 +233,17 @@ class RealAccountRead(ORM):
     is_active: bool
 
 
+# Household ------------------------------------------------------------------
+
+
+class HouseholdRead(ORM):
+    month_start_day: int
+
+
+class HouseholdUpdate(BaseModel):
+    month_start_day: Annotated[int, Field(ge=1, le=28)]
+
+
 # Projection -----------------------------------------------------------------
 
 
@@ -270,6 +286,8 @@ class ProjectionExpense(BaseModel):
 
 
 class ProjectionRead(BaseModel):
+    month_start_day: int
+    current_month: dt.date
     first_month: dt.date
     last_closed_month: dt.date | None
     monthly_savings_cents: int
@@ -290,7 +308,7 @@ class ClosePreviewEnvelope(BaseModel):
 
 
 class ClosePreviewItem(BaseModel):
-    planned_item_id: int
+    planned_item_id: int | None
     envelope_id: int
     title: str
     amount_cents: int

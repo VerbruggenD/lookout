@@ -45,6 +45,8 @@ export type Envelope = {
   start_month: string | null;
   opening_balance_cents: number;
   is_archived: boolean;
+  /** Fixed costs paid out every month (a loan) instead of saved up. */
+  spend_monthly: boolean;
   balance_cents: number;
   locked: boolean;
 };
@@ -58,6 +60,7 @@ export type EnvelopeInput = {
   target_date?: string | null;
   start_month?: string | null;
   opening_balance_cents?: number;
+  spend_monthly?: boolean;
 };
 export type EnvelopeUpdate = Partial<Omit<EnvelopeInput, "kind">>;
 
@@ -111,6 +114,10 @@ export type ProjectionExpense = {
   amount_cents: number;
 };
 export type Projection = {
+  /** Budget months start on this day (10 = "December" runs 10 Dec – 9 Jan). */
+  month_start_day: number;
+  /** The budget month today falls in. */
+  current_month: string;
   first_month: string;
   last_closed_month: string | null;
   monthly_savings_cents: number;
@@ -124,7 +131,7 @@ export type ClosePreview = {
   month: string;
   savings_cents: number;
   envelopes: { envelope_id: number; start_cents: number; income_cents: number; allocated_cents: number }[];
-  planned_expenses: { planned_item_id: number; envelope_id: number; title: string; amount_cents: number }[];
+  planned_expenses: { planned_item_id: number | null; envelope_id: number; title: string; amount_cents: number }[];
   auto_buffer_limit_cents: number;
 };
 export type CloseInput = {
@@ -271,6 +278,11 @@ export const updateRealAccount = (id: number, input: { name?: string; is_active?
   apiFetch<RealAccount>(`/api/real-accounts/${id}`, jsonRequest("PATCH", input));
 export const deleteRealAccount = (id: number) =>
   apiFetch<void>(`/api/real-accounts/${id}`, { method: "DELETE" });
+
+export type Household = { month_start_day: number };
+export const fetchHousehold = () => apiFetch<Household>("/api/household");
+export const updateHousehold = (input: Household) =>
+  apiFetch<Household>("/api/household", jsonRequest("PATCH", input));
 
 export const fetchProjection = (months = 12) => apiFetch<Projection>(`/api/projection?months=${months}`);
 

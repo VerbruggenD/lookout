@@ -12,7 +12,11 @@ Each month:
    amount in priority order; every percent is a share of that same free total.
 5. Remainder envelopes split what is left evenly.
 6. The buffer envelope takes the rest.
-7. Planned expenses are paid from their envelope.
+7. Envelopes that pay out every month (a loan) spend what they received;
+   planned expenses are paid from their envelope.
+
+Months are budget months: with a start day of 10, "December" runs from
+10 December to 9 January, so both pay days and the loan fall in one month.
 
 Envelopes with a target never receive more than they need to reach it.
 """
@@ -20,7 +24,7 @@ Envelopes with a target never receive more than they need to reach it.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from enum import StrEnum
 
@@ -77,6 +81,7 @@ class Envelope:
     target_cents: int | None = None
     target_month: date | None = None
     start_month: date | None = None
+    spend_monthly: bool = False  # fixed costs paid out every month (a loan), not saved
 
     @property
     def locked(self) -> bool:
@@ -139,6 +144,17 @@ def month_start(day: date) -> date:
     return day.replace(day=1)
 
 
+def period_of(day: date, start_day: int = 1) -> date:
+    """The budget month a date belongs to, as the first day of that month.
+
+    With ``start_day`` 10, "December" runs from 10 December to 9 January, so
+    5 January belongs to December and 10 January to January.
+    """
+    if day.day >= start_day:
+        return month_start(day)
+    return add_months(month_start(day), -1)
+
+
 def add_months(month: date, count: int) -> date:
     index = month.year * 12 + month.month - 1 + count
     return date(index // 12, index % 12 + 1, 1)
@@ -149,12 +165,12 @@ def months_between(first: date, last: date) -> int:
     return max(0, (last.year - first.year) * 12 + last.month - first.month + 1)
 
 
-def occurrences_in_month(item: PlannedItem, month: date) -> int:
-    """How often the item happens in ``month`` (0 or 1)."""
-    first = month_start(item.date)
+def occurrences_in_month(item: PlannedItem, month: date, start_day: int = 1) -> int:
+    """How often the item happens in budget month ``month`` (0 or 1)."""
+    first = period_of(item.date, start_day)
     if month < first:
         return 0
-    if item.end_date is not None and month > month_start(item.end_date):
+    if item.end_date is not None and month > period_of(item.end_date, start_day):
         return 0
     if item.repeat is Repeat.NONE:
         return 1 if month == first else 0
@@ -167,13 +183,13 @@ def monthly_savings_cents(people: Iterable[Person]) -> int:
     return sum(p.net_income_cents * p.save_bp // BP_SCALE for p in people)
 
 
-def _active(envelope: Envelope, month: date) -> bool:
+def _active(envelope: Envelope, month: date, start_day: int) -> bool:
     if envelope.start_month is not None and month < month_start(envelope.start_month):
         return False
     return not (
         envelope.kind is Kind.ONE_TIME_PURCHASE
         and envelope.target_month is not None
-        and month > month_start(envelope.target_month)
+        and month > period_of(envelope.target_month, start_day)
     )
 
 
@@ -195,15 +211,23 @@ def simulate_month(
     people: Sequence[Person],
     envelopes: Sequence[Envelope],
     planned: Sequence[PlannedItem],
+    start_day: int = 1,
 ) -> MonthResult:
-    """Run the waterfall for one month, starting from each envelope's balance."""
+    """Run the waterfall for one budget month, starting from each envelope's balance."""
     month = month_start(month)
+
+    def active(envelope: Envelope) -> bool:
+        return _active(envelope, month, start_day)
+
+    def occurs(item: PlannedItem) -> int:
+        return occurrences_in_month(item, month, start_day)
+
     ordered = sorted(envelopes, key=lambda e: (e.priority, e.id))
     rows = {e.id: EnvelopeMonth(e.id, e.balance_cents) for e in ordered}
 
     left = monthly_savings_cents(people)
     for item in planned:
-        count = occurrences_in_month(item, month)
+        count = occurs(item)
         if not count or item.direction is not Direction.IN:
             continue
         if item.envelope_id is None:
@@ -222,21 +246,19 @@ def simulate_month(
         left -= given
 
     for envelope in ordered:
-        if envelope.locked and envelope.mode is Mode.FIXED and _active(envelope, month):
+        if envelope.locked and envelope.mode is Mode.FIXED and active(envelope):
             give(envelope, envelope.value)
 
     free = left
     for envelope in ordered:
-        if envelope.locked or not _active(envelope, month):
+        if envelope.locked or not active(envelope):
             continue
         if envelope.mode is Mode.FIXED:
             give(envelope, envelope.value)
         elif envelope.mode is Mode.PERCENT:
             give(envelope, free * envelope.value // BP_SCALE)
 
-    sharing = [
-        e for e in ordered if not e.locked and e.mode is Mode.REMAINDER and _active(e, month)
-    ]
+    sharing = [e for e in ordered if not e.locked and e.mode is Mode.REMAINDER and active(e)]
     while sharing and left > 0:
         base, extra = divmod(left, len(sharing))
         for index, envelope in enumerate(sharing):
@@ -251,8 +273,11 @@ def simulate_month(
         rows[buffer.id].allocated_cents += left
         left = 0
 
+    for envelope in ordered:
+        if envelope.spend_monthly:
+            rows[envelope.id].spent_cents += rows[envelope.id].allocated_cents
     for item in planned:
-        count = occurrences_in_month(item, month)
+        count = occurs(item)
         if count and item.direction is Direction.OUT and item.envelope_id in rows:
             rows[item.envelope_id].spent_cents += item.amount_cents * count
 
@@ -265,39 +290,30 @@ def project(
     people: Sequence[Person],
     envelopes: Sequence[Envelope],
     planned: Sequence[PlannedItem],
+    start_day: int = 1,
 ) -> list[MonthResult]:
-    """Simulate ``months`` consecutive months, carrying every balance forward."""
+    """Simulate ``months`` consecutive budget months, carrying every balance forward."""
     current = list(envelopes)
     results: list[MonthResult] = []
     month = month_start(first_month)
     for _ in range(months):
-        result = simulate_month(month, people, current, planned)
+        result = simulate_month(month, people, current, planned, start_day)
         results.append(result)
         ends = {row.envelope_id: row.end_cents for row in result.envelopes}
-        current = [_with_balance(e, ends[e.id]) for e in current]
+        current = [replace(e, balance_cents=ends[e.id]) for e in current]
         month = add_months(month, 1)
     return results
 
 
-def _with_balance(envelope: Envelope, balance: int) -> Envelope:
-    return Envelope(
-        id=envelope.id,
-        kind=envelope.kind,
-        mode=envelope.mode,
-        value=envelope.value,
-        priority=envelope.priority,
-        balance_cents=balance,
-        target_cents=envelope.target_cents,
-        target_month=envelope.target_month,
-        start_month=envelope.start_month,
-    )
-
-
 def evaluate_milestone(
-    results: Sequence[MonthResult], envelope_id: int, day: date, amount_cents: int
+    results: Sequence[MonthResult],
+    envelope_id: int,
+    day: date,
+    amount_cents: int,
+    start_day: int = 1,
 ) -> MilestoneResult:
     """Rate a milestone on the envelope's balance in its month, before that month's expenses."""
-    month = month_start(day)
+    month = period_of(day, start_day)
     result = next((r for r in results if r.month == month), None)
     row = result.get(envelope_id) if result is not None else None
     if result is None or row is None:
@@ -316,9 +332,11 @@ def evaluate_milestone(
     return MilestoneResult(projected, status, extra)
 
 
-def suggested_monthly_cents(target_cents: int, balance_cents: int, first: date, due: date) -> int:
-    """Monthly amount that reaches ``target_cents`` by the month of ``due``."""
-    months = months_between(month_start(first), month_start(due))
+def suggested_monthly_cents(
+    target_cents: int, balance_cents: int, first: date, due: date, start_day: int = 1
+) -> int:
+    """Monthly amount that reaches ``target_cents`` by the budget month of ``due``."""
+    months = months_between(month_start(first), period_of(due, start_day))
     gap = max(0, target_cents - balance_cents)
     if months == 0:
         return gap

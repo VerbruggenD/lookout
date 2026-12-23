@@ -10,8 +10,10 @@ import {
   createRealAccount,
   deletePerson,
   deleteRealAccount,
+  fetchHousehold,
   fetchPeople,
   fetchRealAccounts,
+  updateHousehold,
   updatePerson,
   updateRealAccount,
   type Person,
@@ -21,7 +23,7 @@ import { centsToEuroInput, parseEuroToCents } from "@/lib/money";
 import { formatBp, formatEuro, parsePercentToBp } from "@/lib/plan";
 import { attempt, useLoad } from "@/lib/use-load";
 
-const load = () => Promise.all([fetchPeople(), fetchRealAccounts()]);
+const load = () => Promise.all([fetchPeople(), fetchRealAccounts(), fetchHousehold()]);
 
 export default function SettingsPage() {
   return (
@@ -35,7 +37,7 @@ function Settings() {
   const { user } = useAuth();
   const { data, error, reload } = useLoad(load);
   if (!data) return <Loading error={error} />;
-  const [people, accounts] = data;
+  const [people, accounts, household] = data;
   const saved = people.reduce((sum, p) => sum + Math.floor((p.net_income_cents * p.save_bp) / 10000), 0);
   const dayToDay = people.reduce((sum, p) => sum + p.net_income_cents, 0) - saved;
 
@@ -62,6 +64,8 @@ function Settings() {
         <PersonRow onDone={reload} />
       </section>
 
+      <MonthStart key={household.month_start_day} startDay={household.month_start_day} onDone={reload} />
+
       <section className="panel form">
         <h2>Bank accounts</h2>
         <p className="small mute">Only used to enter balances at the month close.</p>
@@ -82,6 +86,57 @@ function Settings() {
         )}
       </section>
     </>
+  );
+}
+
+function MonthStart({ startDay, onDone }: { startDay: number; onDone: () => void }) {
+  const [day, setDay] = useState(String(startDay));
+  const [error, setError] = useState<string | null>(null);
+  const value = Number(day);
+  const valid = Number.isInteger(value) && value >= 1 && value <= 28;
+  const shown = valid ? value : startDay;
+  // Days of "December" when the month starts on `shown`: shown..31, then 1..shown-1.
+  const decemberDays = 31 - shown + 1;
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!valid) return setError("Choose a day between 1 and 28");
+    if (await attempt(() => updateHousehold({ month_start_day: value }), setError)) onDone();
+  }
+
+  return (
+    <section className="panel form">
+      <h2>Our month</h2>
+      <p className="small mute">
+        Start the month after the last pay day, so every income and the loan fall in the same month.
+      </p>
+      <form className="row" onSubmit={(e) => void submit(e)}>
+        <label className="field" style={{ width: "12em" }}>
+          Starts on day
+          <input id="month-start" type="number" min={1} max={28} value={day} onChange={(e) => setDay(e.target.value)} />
+        </label>
+        <button type="submit" className="primary" style={{ alignSelf: "end" }} disabled={value === startDay}>
+          Save
+        </button>
+      </form>
+      <div aria-hidden="true">
+        <div className="seg" style={{ height: 30 }}>
+          <div style={{ flex: decemberDays, background: "#0ca5c9" }}>
+            {shown} Dec → 31 Dec
+          </div>
+          {shown > 1 && (
+            <div style={{ flex: shown - 1, background: "#3b5bdb" }}>
+              1 Jan → {shown - 1} Jan
+            </div>
+          )}
+        </div>
+        <p className="small" style={{ marginTop: 6 }}>
+          <b>&ldquo;December&rdquo;</b> = {shown} Dec – {shown > 1 ? `${shown - 1} Jan` : "31 Dec"}; close it on{" "}
+          {shown > 1 ? `${shown} Jan` : "1 Jan"}.
+        </p>
+      </div>
+      {error && <p className="error">{error}</p>}
+    </section>
   );
 }
 

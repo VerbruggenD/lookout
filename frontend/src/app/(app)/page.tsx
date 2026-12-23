@@ -5,7 +5,7 @@ import { RequireAuth } from "@/components/require-auth";
 import { Loading } from "@/components/bits";
 import { MonthBar, StackChart } from "@/components/charts";
 import { fetchProjection, type Projection, type ProjectionMilestone } from "@/lib/api";
-import { addMonths, dayLabel, formatEuro, monthLong, STATUS_LABEL, thisMonth } from "@/lib/plan";
+import { dayLabel, formatEuro, monthLong, periodLabel, STATUS_LABEL } from "@/lib/plan";
 import { useLoad } from "@/lib/use-load";
 
 const load = () => fetchProjection(12);
@@ -36,8 +36,7 @@ function Dashboard() {
   const total = data.envelopes.reduce((sum, e) => sum + e.balance_cents, 0);
   const upcoming = data.milestones.filter((m) => m.status !== "past").slice(0, 4);
   const names = Object.fromEntries(data.envelopes.map((e) => [e.id, e]));
-  const toClose = addMonths(thisMonth(), -1);
-  const needsClose = data.first_month <= toClose;
+  const needsClose = data.first_month < data.current_month;
   const warnings = plan.flatMap((m) =>
     m.items
       .filter((i) => i.balance_cents < 0 || i.shortfall_cents > 0)
@@ -71,7 +70,8 @@ function Dashboard() {
       {needsClose && (
         <div className="panel spread" style={{ borderLeft: "6px solid var(--hot)" }}>
           <span>
-            <b>{monthLong(data.first_month)}</b> is over: enter your bank balances to keep the plan true.
+            <b>{periodLabel(data.first_month, data.month_start_day)}</b> is over: enter your bank balances to keep the
+            plan true.
           </span>
           <Link href="/close" className="btn primary">
             Close {monthLong(data.first_month)}
@@ -84,7 +84,8 @@ function Dashboard() {
         {next && (
           <div style={{ marginTop: 8 }}>
             <p className="small">
-              <b>{monthLong(next.month)}</b> <span className="mute">· where this month&apos;s savings go</span>
+              <b>{periodLabel(next.month, data.month_start_day)}</b>{" "}
+              <span className="mute">· where this month&apos;s savings go</span>
             </p>
             <MonthBar month={next} envelopes={data.envelopes} />
           </div>

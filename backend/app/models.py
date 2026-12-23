@@ -100,6 +100,9 @@ class Envelope(Base):
         ),
         CheckConstraint("target_cents IS NULL OR target_cents > 0", name="target_positive"),
         CheckConstraint("color ~ '^#[0-9a-f]{6}$'", name="color_hex"),
+        CheckConstraint(
+            "NOT spend_monthly OR kind = 'fixed_costs'", name="spend_monthly_fixed_costs"
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -116,7 +119,21 @@ class Envelope(Base):
         Integer, nullable=False, server_default=text("0")
     )
     is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    spend_monthly: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     created_at: Mapped[datetime] = _created_at()
+
+
+class Household(Base):
+    """Household-wide settings; exactly one row (id 1)."""
+
+    __tablename__ = "household"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="single_row"),
+        CheckConstraint("month_start_day BETWEEN 1 AND 28", name="month_start_day_range"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    month_start_day: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
 
 
 class Milestone(Base):

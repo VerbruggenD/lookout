@@ -13,6 +13,7 @@ from app.rate_limit import limit_login_router, limiter
 from app.routers import (
     closes,
     envelopes,
+    household,
     milestones,
     people,
     planned,
@@ -54,5 +55,14 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, cast(ExceptionHandler, _rate_limit_exceeded_handler))
 app.include_router(api)
 app.include_router(users.router)
-for module in (people, envelopes, milestones, planned, real_accounts, projection, closes):
+for module in (
+    people,
+    household,
+    envelopes,
+    milestones,
+    planned,
+    real_accounts,
+    projection,
+    closes,
+):
     app.include_router(module.router)

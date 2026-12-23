@@ -48,6 +48,20 @@ export function monthLong(iso: string): string {
   return `${MONTHS_LONG[m - 1]} ${y}`;
 }
 
+/** "December 2026", or "December 2026 · 10 Dec – 9 Jan" when months start later than the 1st. */
+export function periodLabel(monthIsoValue: string, startDay: number): string {
+  if (startDay <= 1) return monthLong(monthIsoValue);
+  const [y, m] = parts(monthIsoValue);
+  const next = m === 12 ? 1 : m + 1;
+  return `${MONTHS_LONG[m - 1]} ${y} · ${startDay} ${MONTHS[m - 1]} – ${startDay - 1} ${MONTHS[next - 1]}`;
+}
+
+/** The day a budget month can be closed: "10 January" (or "1 January"). */
+export function closeDayLabel(monthIsoValue: string, startDay: number): string {
+  const [, m] = parts(monthIsoValue);
+  return `${startDay} ${MONTHS_LONG[m % 12]}`;
+}
+
 export function dayLabel(iso: string): string {
   const [y, m, d] = parts(iso);
   return `${d} ${MONTHS[m - 1]} ${y}`;
@@ -92,8 +106,11 @@ export const KIND_LABEL: Record<EnvelopeKind, string> = {
   buffer: "Buffer",
 };
 
-export function ruleLabel(envelope: Pick<Envelope, "rule_mode" | "rule_value" | "target_cents">): string {
+export function ruleLabel(
+  envelope: Pick<Envelope, "rule_mode" | "rule_value" | "target_cents"> & { spend_monthly?: boolean },
+): string {
   const cap = envelope.target_cents ? ` · up to ${formatEuro(envelope.target_cents)}` : "";
+  if (envelope.spend_monthly) return `${formatEuro(envelope.rule_value)} paid every month`;
   switch (envelope.rule_mode) {
     case "fixed":
       return `${formatEuro(envelope.rule_value)} / month${cap}`;

@@ -1,6 +1,6 @@
 # Lookout v2 – Design
 
-*v2.0 · 2026-12-23 · replaces the phase-1 design (real accounts with pots, allocation rules and goal types)*
+*v2.1 · 2026-12-23 · replaces the phase-1 design (real accounts with pots, allocation rules and goal types)*
 
 A self-hosted planner for one household. Monthly savings flow down a priority
 waterfall into colour-coded virtual **envelopes**. Once a month the household
@@ -20,12 +20,14 @@ short form. If a feature needs an explanation, it is too complicated.
 | Waterfall | Each month the savings pay the locked envelopes first; flexible envelopes then share the rest (section 3). |
 | Month close | Enter balances, tick the big expenses, spread the difference. Locked envelopes never move. |
 | Buffer | Built-in envelope, cannot be deleted. Takes whatever is left over, including unspent day-to-day money. |
+| Budget month | Starts on a household day (1–28). With 10, "December" runs 10 Dec – 9 Jan, so a pay day around the 27th, one around the 7th of the next month and the loan payment all fall in one month. |
 
 ## 2. Envelope types
 
 | Type | Example | Rule | Locked | Extra |
 | --- | --- | --- | --- | --- |
-| Fixed costs | Home costs, energy | Fixed € per month | Yes | Planned bills paid from it |
+| Fixed costs, paid every month | Home loan, rent | Fixed € per month | Yes | Spent in the same month; the balance stays at €0 |
+| Fixed costs, saved for bills | Energy, insurance | Fixed € per month | Yes | Builds up; planned bills are paid from it |
 | Savings goal | Vacation, renovation | Fixed €, % of free savings, or remainder | No | Optional target (cap) and milestones |
 | One-time purchase | New phone | Fixed € per month, suggested from target and date | No | Purchase is a planned expense; stops receiving after its date |
 | Buffer | Buffer | Takes what is left | No | Exactly one, built in |
@@ -59,8 +61,13 @@ flowchart TD
 4. **Remainder** envelopes split the rest **evenly**. An envelope with a target
    never receives more than it needs to reach it; its share passes to the
    others, then to Buffer.
-5. **Planned expenses** of the month are subtracted from their envelope. A
-   negative balance is flagged.
+5. **Fixed costs paid every month** spend what they received. **Planned
+   expenses** of the month are subtracted from their envelope. A negative
+   balance is flagged.
+
+A planned item, milestone or purchase date belongs to the budget month that
+contains its date: with months starting on the 10th, 5 February counts in
+January.
 
 Targets cap savings goals and one-time purchases. A one-time purchase receives
 nothing after the month of its target date.
@@ -78,6 +85,11 @@ flowchart LR
   F --> G
 ```
 
+- A month can be closed once it has ended (from the 10th of the next month
+  when months start on the 10th). The balances are those of that day, after
+  both pay days.
+- The list of expenses to tick contains the fixed costs paid every month (the
+  loan) and the planned expenses of the month.
 - **Planned total** = envelope balances at the start of the month + this month's
   waterfall allocations − ticked expenses.
 - **Difference** = actual total − planned total. It covers income that differed
@@ -98,7 +110,8 @@ Between closes, money can be moved between envelopes at any time (a
 ```mermaid
 erDiagram
   people { text name int net_income_cents int save_bp int sort_order }
-  envelopes { text name text kind text rule_mode int rule_value int priority text color int target_cents date target_date date start_month int opening_balance_cents bool is_archived }
+  household { int month_start_day }
+  envelopes { text name text kind text rule_mode int rule_value int priority text color int target_cents date target_date date start_month int opening_balance_cents bool is_archived bool spend_monthly }
   milestones { int envelope_id text title date date int amount_cents }
   planned_items { int envelope_id text direction text title int amount_cents date date text repeat date end_date }
   real_accounts { text name int sort_order bool is_active }
@@ -117,7 +130,10 @@ erDiagram
   (8000 = 80%). Months are stored as the first day of the month.
 - `envelopes.kind`: `fixed_costs | savings_goal | one_time_purchase | buffer`.
   `rule_mode`: `fixed | percent | remainder | none` (buffer only). Locked =
-  `kind = fixed_costs`, which only allows `fixed`.
+  `kind = fixed_costs`, which only allows `fixed`. `spend_monthly` (fixed
+  costs only) pays the allocation out in the same month.
+- `household` has exactly one row; `month_start_day` is 1–28 (default 1).
+  Budget months are stored as the first day of the calendar month they start in.
 - Envelope balance = `opening_balance_cents` + Σ moves. No balance column that
   can drift.
 - `planned_items.direction`: `in | out`; `repeat`: `none | monthly | yearly`.
@@ -153,6 +169,7 @@ All routes need a logged-in user; only user management needs an admin.
 | Route | Purpose |
 | --- | --- |
 | `GET/POST/PATCH/DELETE /api/people` | Incomes and save % |
+| `GET/PATCH /api/household` | Day the budget month starts |
 | `GET/POST/PATCH/DELETE /api/envelopes`, `PUT /api/envelopes/order` | Envelopes and priority order; delete archives an envelope with history and moves its balance to Buffer |
 | `POST /api/transfers` | Move money between two envelopes |
 | `GET/POST/PATCH/DELETE /api/milestones` | Milestones per envelope |
@@ -172,7 +189,7 @@ Space Grotesk headings, Inter body; every envelope has its own flat colour.
 | Envelopes | Priority list with up/down, the waterfall of next month, **+ Envelope** dialog (name → type → amount and date) |
 | Agenda | One lane per envelope with milestones coloured by status and planned expenses; add milestone or planned item |
 | Month close | Balances → tick expenses → difference → sliders → confirm; history with undo of the latest close |
-| Settings | People (income, save %), real accounts, users (admin) |
+| Settings | People (income, save %), the day our month starts, real accounts, users (admin) |
 
 ## 9. Delivery
 

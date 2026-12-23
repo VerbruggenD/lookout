@@ -220,6 +220,7 @@ function EditDialog({ envelope, onClose, onSaved }: { envelope: Envelope; onClos
   );
   const [target, setTarget] = useState(envelope.target_cents ? centsToEuroInput(envelope.target_cents) : "");
   const [opening, setOpening] = useState(centsToEuroInput(envelope.opening_balance_cents));
+  const [payMonthly, setPayMonthly] = useState(envelope.spend_monthly);
   const [error, setError] = useState<string | null>(null);
 
   async function save() {
@@ -227,6 +228,7 @@ function EditDialog({ envelope, onClose, onSaved }: { envelope: Envelope; onClos
     const openingCents = parseEuroToCents(opening);
     if (openingCents === null) return setError("The opening balance is not a valid amount");
     update.opening_balance_cents = openingCents;
+    if (envelope.kind === "fixed_costs") update.spend_monthly = payMonthly;
     if (!isBuffer && envelope.rule_mode === "fixed") {
       const cents = parseEuroToCents(value);
       if (!cents || cents <= 0) return setError("Enter the monthly amount");
@@ -268,6 +270,12 @@ function EditDialog({ envelope, onClose, onSaved }: { envelope: Envelope; onClos
           <label className="field">
             Target (€)
             <input id="ed-target" inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} />
+          </label>
+        )}
+        {envelope.kind === "fixed_costs" && (
+          <label className="row">
+            <input id="ed-monthly" type="checkbox" checked={payMonthly} onChange={(e) => setPayMonthly(e.target.checked)} />
+            Paid every month (a loan or rent): nothing builds up
           </label>
         )}
         <label className="field">

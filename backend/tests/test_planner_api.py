@@ -19,6 +19,7 @@ from app.main import app
 from app.models import (
     CloseBalance,
     Envelope,
+    Household,
     Milestone,
     MonthClose,
     Move,
@@ -39,6 +40,8 @@ pytestmark = pytest.mark.skipif(
 ADMIN_EMAIL = "bootstrap-admin@example.com"
 ADMIN_PASSWORD = "bootstrap-password-123"
 TODAY = dt.date(2027, 1, 15)
+AFTER_JANUARY = dt.date(2027, 2, 15)
+CLOCK = {"today": TODAY}
 
 
 @pytest.fixture
@@ -52,7 +55,8 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
             yield session
 
     app.dependency_overrides[get_session] = get_test_session
-    app.dependency_overrides[today] = lambda: TODAY
+    CLOCK["today"] = TODAY
+    app.dependency_overrides[today] = lambda: CLOCK["today"]
     monkeypatch.setattr(auth_module, "AsyncSessionLocal", sessionmaker)
     monkeypatch.setattr(auth_module.get_settings(), "bootstrap_admin_email", ADMIN_EMAIL)
     monkeypatch.setattr(
@@ -67,6 +71,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
             await session.execute(
                 update(Envelope).values(name="Buffer", opening_balance_cents=0, is_archived=False)
             )
+            await session.execute(update(Household).values(month_start_day=1))
             await session.execute(delete(Person))
             await session.execute(delete(User))
             await session.commit()
@@ -256,6 +261,7 @@ def close_body(account_id: int, total: int, **extra: Any) -> dict[str, Any]:
 
 
 def test_month_close_small_difference_goes_to_buffer(client: TestClient) -> None:
+    CLOCK["today"] = AFTER_JANUARY
     ids = setup_plan(client)
     account = post(client, "/api/real-accounts", {"name": "Current"})["id"]
 
@@ -280,6 +286,7 @@ def test_month_close_small_difference_goes_to_buffer(client: TestClient) -> None
 
 
 def test_month_close_large_difference_needs_flexible_adjustments(client: TestClient) -> None:
+    CLOCK["today"] = AFTER_JANUARY
     ids = setup_plan(client)
     account = post(client, "/api/real-accounts", {"name": "Current"})["id"]
     post(
@@ -349,10 +356,12 @@ def test_month_close_large_difference_needs_flexible_adjustments(client: TestCli
     assert sum(balances.values()) == actual
 
 
-def test_months_close_in_order_and_only_once_started(client: TestClient) -> None:
+def test_months_close_in_order_and_only_once_ended(client: TestClient) -> None:
     setup_plan(client)
     account = post(client, "/api/real-accounts", {"name": "Current"})["id"]
+    post(client, "/api/closes", close_body(account, 404_500), 400)  # January is still running
 
+    CLOCK["today"] = AFTER_JANUARY
     future = {**close_body(account, 404_500), "month": "2027-02-01"}
     post(client, "/api/closes", future, 400)
     post(client, "/api/closes", close_body(account, 404_500))
@@ -367,6 +376,7 @@ def test_months_close_in_order_and_only_once_started(client: TestClient) -> None
 
 
 def test_archiving_moves_the_balance_to_the_buffer(client: TestClient) -> None:
+    CLOCK["today"] = AFTER_JANUARY
     ids = setup_plan(client)
     account = post(client, "/api/real-accounts", {"name": "Current"})["id"]
     post(client, "/api/closes", close_body(account, 404_500))
@@ -396,3 +406,74 @@ def test_transfer_between_envelopes(client: TestClient) -> None:
         {"from_envelope_id": ids["reno"], "to_envelope_id": ids["reno"], "amount_cents": 1},
         422,
     )
+
+
+def test_month_start_day_shifts_budget_months(client: TestClient) -> None:
+    ids = setup_plan(client)
+    response = client.patch("/api/household", json={"month_start_day": 10})
+    assert response.json() == {"month_start_day": 10}
+    assert client.patch("/api/household", json={"month_start_day": 29}).status_code == 422
+    # Paid on 5 February: with months starting on the 10th that is still January.
+    post(
+        client,
+        "/api/planned",
+        {
+            "envelope_id": ids["energy"],
+            "direction": "out",
+            "title": "Bill",
+            "amount_cents": 10_000,
+            "date": "2027-02-05",
+        },
+    )
+
+    CLOCK["today"] = dt.date(2027, 2, 5)
+    data = client.get("/api/projection?months=2").json()
+    assert data["month_start_day"] == 10
+    assert data["current_month"] == "2027-01-01"
+    assert data["first_month"] == "2027-01-01"
+    assert data["expenses"][0]["month"] == "2027-01-01"
+    account = post(client, "/api/real-accounts", {"name": "Current"})["id"]
+    post(client, "/api/closes", close_body(account, 0), 400)  # January runs until 9 February
+
+    CLOCK["today"] = dt.date(2027, 2, 10)
+    preview = client.get("/api/closes/preview?month=2027-01").json()
+    assert [p["title"] for p in preview["planned_expenses"]] == ["Bill"]
+
+
+def test_loan_envelope_is_paid_out_every_month(client: TestClient) -> None:
+    CLOCK["today"] = AFTER_JANUARY
+    post(client, "/api/people", {"name": "A", "net_income_cents": 300_000, "save_bp": 10_000})
+    loan = post(
+        client,
+        "/api/envelopes",
+        {
+            "name": "Home loan",
+            "kind": "fixed_costs",
+            "rule_mode": "fixed",
+            "rule_value": 145_000,
+            "spend_monthly": True,
+        },
+    )
+    bad = {"name": "Trip", "kind": "savings_goal", "rule_mode": "remainder", "spend_monthly": True}
+    assert client.post("/api/envelopes", json=bad).status_code == 422
+
+    data = client.get("/api/projection?months=3").json()
+    rows = [next(i for i in m["items"] if i["envelope_id"] == loan["id"]) for m in data["months"]]
+    assert [r["allocated_cents"] for r in rows] == [145_000] * 3
+    assert [r["balance_cents"] for r in rows] == [0, 0, 0]
+
+    preview = client.get("/api/closes/preview?month=2027-01").json()
+    assert preview["planned_expenses"] == [
+        {
+            "planned_item_id": None,
+            "envelope_id": loan["id"],
+            "title": "Home loan",
+            "amount_cents": 145_000,
+        }
+    ]
+    account = post(client, "/api/real-accounts", {"name": "Current"})["id"]
+    spent = [{"envelope_id": loan["id"], "amount_cents": 145_000}]
+    close = post(client, "/api/closes", close_body(account, 155_000, spent=spent))
+    assert close["difference_cents"] == 0
+    balances = {e["id"]: e["balance_cents"] for e in client.get("/api/envelopes").json()}
+    assert balances[loan["id"]] == 0

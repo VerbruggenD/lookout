@@ -23,9 +23,10 @@ import {
   formatSigned,
   fromLowestPriority,
   leftToAssign,
+  closeDayLabel,
   monthLong,
+  periodLabel,
   spreadEvenly,
-  thisMonth,
   type Changes,
 } from "@/lib/plan";
 import { attempt, useLoad } from "@/lib/use-load";
@@ -33,7 +34,7 @@ import { attempt, useLoad } from "@/lib/use-load";
 const load = async () => {
   const [projection, accounts, closes] = await Promise.all([fetchProjection(1), fetchRealAccounts(), fetchCloses()]);
   const month = projection.first_month;
-  const preview = month <= thisMonth() ? await fetchClosePreview(month.slice(0, 7)) : null;
+  const preview = month < projection.current_month ? await fetchClosePreview(month.slice(0, 7)) : null;
   return { projection, accounts, closes, preview };
 };
 
@@ -59,6 +60,7 @@ function Close() {
         <Wizard
           key={preview.month}
           preview={preview}
+          startDay={projection.month_start_day}
           envelopes={projection.envelopes}
           accounts={accounts.filter((a) => a.is_active)}
           lastClose={closes[0]}
@@ -71,7 +73,10 @@ function Close() {
       ) : (
         <section className="panel empty">
           <h2>All caught up</h2>
-          <p className="mute">{monthLong(projection.first_month)} can be closed once it has started.</p>
+          <p className="mute">
+            {periodLabel(projection.first_month, projection.month_start_day)} can be closed on{" "}
+            {closeDayLabel(projection.first_month, projection.month_start_day)}.
+          </p>
         </section>
       )}
       <History closes={closes} onUndone={() => { setDone("Latest close undone."); reload(); }} />
@@ -83,6 +88,7 @@ type Spent = { key: string; envelopeId: number; plannedItemId: number | null; ti
 
 function Wizard({
   preview,
+  startDay,
   envelopes,
   accounts,
   lastClose,
@@ -90,6 +96,7 @@ function Wizard({
   onClosed,
 }: {
   preview: ClosePreview;
+  startDay: number;
   envelopes: Envelope[];
   accounts: RealAccount[];
   lastClose?: MonthClose;
@@ -102,7 +109,7 @@ function Wizard({
   );
   const [spent, setSpent] = useState<Spent[]>(() =>
     preview.planned_expenses.map((p) => ({
-      key: `p${p.planned_item_id}`,
+      key: p.planned_item_id === null ? `e${p.envelope_id}` : `p${p.planned_item_id}`,
       envelopeId: p.envelope_id,
       plannedItemId: p.planned_item_id,
       title: p.title,
@@ -171,7 +178,10 @@ function Wizard({
     <div className="grid2" style={{ alignItems: "start" }}>
       <section className="panel form">
         <h2>1 · Bank balances</h2>
-        <p className="small mute">On the last day of {monthLong(preview.month)}.</p>
+        <p className="small mute">
+          {periodLabel(preview.month, startDay)}. Enter the balances on {closeDayLabel(preview.month, startDay)}, after both
+          pay days.
+        </p>
         {accounts.map((a) => (
           <label className="field" key={a.id}>
             {a.name} (€)

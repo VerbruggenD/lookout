@@ -18,7 +18,7 @@ import { attempt } from "@/lib/use-load";
 type Choice = "fixed_costs" | "savings_goal" | "one_time_purchase" | "one_time_income";
 
 const TYPES: { key: Choice; title: string; text: string }[] = [
-  { key: "fixed_costs", title: "Fixed costs", text: "Energy, home costs. Fixed € a month, locked." },
+  { key: "fixed_costs", title: "Fixed costs", text: "Loan, energy. Fixed € a month, locked." },
   { key: "savings_goal", title: "Savings goal", text: "Vacation, renovation. Fixed, % or the rest." },
   { key: "one_time_purchase", title: "One-time purchase", text: "New phone. Target and date." },
   { key: "one_time_income", title: "One-time income", text: "Holiday pay, bonus. Amount and date." },
@@ -54,6 +54,7 @@ export function NewEnvelopeDialog({
   const [billDate, setBillDate] = useState("");
   const [billRepeat, setBillRepeat] = useState<Repeat>("yearly");
   const [incomeTo, setIncomeTo] = useState("");
+  const [payMonthly, setPayMonthly] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -97,6 +98,7 @@ export function NewEnvelopeDialog({
     if (type === "fixed_costs") {
       if (!cents || cents <= 0) return setError("Enter the monthly amount");
       input.rule_value = cents;
+      input.spend_monthly = payMonthly;
     } else if (type === "one_time_purchase") {
       const monthly = cents ?? suggestion;
       if (!targetCents || !date || !monthly) return setError("Enter the price and the date");
@@ -131,7 +133,7 @@ export function NewEnvelopeDialog({
         await createMilestone({ envelope_id: envelope.id, title: input.name, date, amount_cents: targetCents });
       }
       const billCents = parseEuroToCents(billAmount);
-      if (type === "fixed_costs" && billCents && billDate) {
+      if (type === "fixed_costs" && !payMonthly && billCents && billDate) {
         await createPlanned({
           envelope_id: envelope.id, direction: "out", title: `${input.name} bill`,
           amount_cents: billCents, date: billDate, repeat: billRepeat, end_date: null,
@@ -172,12 +174,22 @@ export function NewEnvelopeDialog({
         <div className="form">
           {type === "fixed_costs" && (
             <>
+              <div className="tiles" role="radiogroup" aria-label="How it is paid">
+                <button type="button" role="radio" aria-checked={payMonthly} className={`tile${payMonthly ? " on" : ""}`} onClick={() => setPayMonthly(true)}>
+                  <b>Paid every month</b>
+                  <span className="small mute">Loan, rent. Gone each month, nothing builds up.</span>
+                </button>
+                <button type="button" role="radio" aria-checked={!payMonthly} className={`tile${!payMonthly ? " on" : ""}`} onClick={() => setPayMonthly(false)}>
+                  <b>Saved for bills</b>
+                  <span className="small mute">Energy, insurance. Builds up until the bill comes.</span>
+                </button>
+              </div>
               <label className="field">
                 Per month (€)
-                <input id="env-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="220" />
+                <input id="env-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={payMonthly ? "1450" : "220"} />
               </label>
-              <p className="small mute">Optional: a bill paid from it</p>
-              <div className="form inline">
+              {!payMonthly && <p className="small mute">Optional: a bill paid from it</p>}
+              {!payMonthly && <div className="form inline">
                 <label className="field">
                   Bill (€)
                   <input id="env-bill" inputMode="decimal" value={billAmount} onChange={(e) => setBillAmount(e.target.value)} placeholder="1300" />
@@ -194,7 +206,7 @@ export function NewEnvelopeDialog({
                     <option value="yearly">Yearly</option>
                   </select>
                 </label>
-              </div>
+              </div>}
             </>
           )}
 

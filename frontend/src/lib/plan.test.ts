@@ -7,7 +7,9 @@ import {
   formatSigned,
   fromLowestPriority,
   leftToAssign,
+  closeDayLabel,
   monthLong,
+  periodLabel,
   monthsBetween,
   niceMax,
   parsePercentToBp,
@@ -43,6 +45,15 @@ describe("formatting", () => {
     expect(monthsBetween("2027-01-01", "2027-03-31")).toBe(3);
     expect(thisMonth(new Date(2026, 11, 31, 23, 30))).toBe("2026-12-01");
     expect(todayIso(new Date(2027, 0, 5))).toBe("2027-01-05");
+  });
+
+  it("labels budget months that start later than the 1st", () => {
+    expect(periodLabel("2026-12-01", 1)).toBe("December 2026");
+    expect(periodLabel("2026-12-01", 10)).toBe("December 2026 · 10 Dec – 9 Jan");
+    expect(closeDayLabel("2026-12-01", 10)).toBe("10 January");
+    expect(ruleLabel({ rule_mode: "fixed", rule_value: 145_000, target_cents: null, spend_monthly: true })).toBe(
+      "€1,450 paid every month",
+    );
   });
 
   it("suggests a monthly amount like the server", () => {

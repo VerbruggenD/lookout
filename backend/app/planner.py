@@ -12,6 +12,7 @@ from app import engine
 from app.models import (
     CloseBalance,
     Envelope,
+    Household,
     Milestone,
     MonthClose,
     Move,
@@ -104,14 +105,20 @@ async def last_close(session: AsyncSession) -> MonthClose | None:
     return await session.scalar(select(MonthClose).order_by(MonthClose.month.desc()).limit(1))
 
 
-def first_open_month(latest: MonthClose | None, today: dt.date) -> dt.date:
+async def month_start_day(session: AsyncSession) -> int:
+    day = await session.scalar(select(Household.month_start_day).where(Household.id == 1))
+    return day or 1
+
+
+def first_open_month(latest: MonthClose | None, today: dt.date, start_day: int) -> dt.date:
     if latest is None:
-        return engine.month_start(today)
+        return engine.period_of(today, start_day)
     return engine.add_months(latest.month, 1)
 
 
-def month_end(month: dt.date) -> dt.date:
-    return engine.add_months(month, 1) - dt.timedelta(days=1)
+def month_end(month: dt.date, start_day: int = 1) -> dt.date:
+    """Last day of a budget month (9 January for December when months start on the 10th)."""
+    return engine.add_months(month, 1).replace(day=start_day) - dt.timedelta(days=1)
 
 
 @dataclass
@@ -122,6 +129,7 @@ class EngineInputs:
     rows: list[Envelope]
     planned_rows: list[PlannedItem]
     balances: dict[int, int]
+    start_day: int
 
 
 async def engine_inputs(session: AsyncSession) -> EngineInputs:
@@ -143,6 +151,7 @@ async def engine_inputs(session: AsyncSession) -> EngineInputs:
                 target_cents=row.target_cents,
                 target_month=row.target_date,
                 start_month=row.start_month,
+                spend_monthly=row.spend_monthly,
             )
             for row in rows
         ],
@@ -162,6 +171,7 @@ async def engine_inputs(session: AsyncSession) -> EngineInputs:
         rows=rows,
         planned_rows=planned_rows,
         balances=current,
+        start_day=await month_start_day(session),
     )
 
 
@@ -169,7 +179,7 @@ async def engine_inputs(session: AsyncSession) -> EngineInputs:
 
 
 async def _history(
-    session: AsyncSession, rows: list[Envelope], months: int
+    session: AsyncSession, rows: list[Envelope], months: int, start_day: int
 ) -> list[ProjectionMonth]:
     closes = list(
         (
@@ -185,7 +195,7 @@ async def _history(
     opening = {row.id: row.opening_balance_cents for row in rows}
     result: list[ProjectionMonth] = []
     for close in closes:
-        end = month_end(close.month)
+        end = month_end(close.month, start_day)
         running = dict(opening)
         by_reason: dict[tuple[int, str], int] = defaultdict(int)
         for move in moves:
@@ -221,15 +231,18 @@ async def _history(
 async def projection(session: AsyncSession, months: int, today: dt.date) -> ProjectionRead:
     inputs = await engine_inputs(session)
     latest = await last_close(session)
-    first = first_open_month(latest, today)
+    start_day = inputs.start_day
+    first = first_open_month(latest, today, start_day)
     milestones = list(
         (await session.scalars(select(Milestone).order_by(Milestone.date, Milestone.id))).all()
     )
     active_ids = {row.id for row in inputs.rows}
     milestones = [m for m in milestones if m.envelope_id in active_ids]
-    furthest = max((engine.month_start(m.date) for m in milestones), default=first)
+    furthest = max((engine.period_of(m.date, start_day) for m in milestones), default=first)
     count = min(60, max(months, engine.months_between(first, furthest)))
-    results = engine.project(first, count, inputs.people, inputs.envelopes, inputs.planned)
+    results = engine.project(
+        first, count, inputs.people, inputs.envelopes, inputs.planned, start_day
+    )
 
     planned_months = [
         ProjectionMonth(
@@ -255,7 +268,7 @@ async def projection(session: AsyncSession, months: int, today: dt.date) -> Proj
 
     milestone_reads: list[ProjectionMilestone] = []
     for milestone in milestones:
-        if engine.month_start(milestone.date) < first:
+        if engine.period_of(milestone.date, start_day) < first:
             milestone_reads.append(
                 ProjectionMilestone(
                     id=milestone.id,
@@ -270,7 +283,7 @@ async def projection(session: AsyncSession, months: int, today: dt.date) -> Proj
             )
             continue
         rating = engine.evaluate_milestone(
-            results, milestone.envelope_id, milestone.date, milestone.amount_cents
+            results, milestone.envelope_id, milestone.date, milestone.amount_cents, start_day
         )
         milestone_reads.append(
             ProjectionMilestone(
@@ -297,15 +310,17 @@ async def projection(session: AsyncSession, months: int, today: dt.date) -> Proj
         for item in inputs.planned
         if item.direction is engine.Direction.OUT
         and item.envelope_id is not None
-        and engine.occurrences_in_month(item, r.month)
+        and engine.occurrences_in_month(item, r.month, start_day)
     ]
 
     return ProjectionRead(
+        month_start_day=start_day,
+        current_month=engine.period_of(today, start_day),
         first_month=first,
         last_closed_month=latest.month if latest else None,
         monthly_savings_cents=engine.monthly_savings_cents(inputs.people),
         envelopes=[read_envelope(row, inputs.balances.get(row.id, 0)) for row in inputs.rows],
-        months=[*await _history(session, inputs.rows, 12), *planned_months],
+        months=[*await _history(session, inputs.rows, 12, start_day), *planned_months],
         milestones=milestone_reads,
         expenses=expenses,
     )
@@ -324,16 +339,45 @@ async def _open_month_result(
         raise bad_request(
             f"Close {engine.add_months(latest.month, 1):%B %Y} first; months are closed in order"
         )
-    if month > engine.month_start(today):
-        raise bad_request("A month can only be closed once it has started")
     inputs = await engine_inputs(session)
-    result = engine.simulate_month(month, inputs.people, inputs.envelopes, inputs.planned)
+    if month >= engine.period_of(today, inputs.start_day):
+        ends = month_end(month, inputs.start_day)
+        raise bad_request(
+            f"{month:%B %Y} can be closed once it has ended, after {ends.day} {ends:%B}"
+        )
+    result = engine.simulate_month(
+        month, inputs.people, inputs.envelopes, inputs.planned, inputs.start_day
+    )
     return result, inputs
 
 
 async def close_preview(session: AsyncSession, month: dt.date, today: dt.date) -> ClosePreview:
     result, inputs = await _open_month_result(session, month, today)
     titles = {p.id: p.title for p in inputs.planned_rows}
+    payouts: list[ClosePreviewItem] = []
+    for row in inputs.rows:
+        month_row = result.get(row.id)
+        if row.spend_monthly and month_row is not None and month_row.allocated_cents:
+            payouts.append(
+                ClosePreviewItem(
+                    planned_item_id=None,
+                    envelope_id=row.id,
+                    title=row.name,
+                    amount_cents=month_row.allocated_cents,
+                )
+            )
+    planned = [
+        ClosePreviewItem(
+            planned_item_id=item.id,
+            envelope_id=item.envelope_id,
+            title=titles[item.id],
+            amount_cents=item.amount_cents,
+        )
+        for item in inputs.planned
+        if item.direction is engine.Direction.OUT
+        and item.envelope_id is not None
+        and engine.occurrences_in_month(item, month, inputs.start_day)
+    ]
     return ClosePreview(
         month=month,
         savings_cents=result.savings_cents,
@@ -346,18 +390,7 @@ async def close_preview(session: AsyncSession, month: dt.date, today: dt.date) -
             )
             for row in result.envelopes
         ],
-        planned_expenses=[
-            ClosePreviewItem(
-                planned_item_id=item.id,
-                envelope_id=item.envelope_id,
-                title=titles[item.id],
-                amount_cents=item.amount_cents,
-            )
-            for item in inputs.planned
-            if item.direction is engine.Direction.OUT
-            and item.envelope_id is not None
-            and engine.occurrences_in_month(item, month)
-        ],
+        planned_expenses=[*payouts, *planned],
         auto_buffer_limit_cents=AUTO_BUFFER_LIMIT_CENTS,
     )
 
