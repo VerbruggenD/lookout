@@ -1,23 +1,24 @@
 # Lookout
 
-A self-hosted household finance planner. It forecasts cash flow across your
-accounts, plans savings toward goals (a house purchase first, vacations and
-big purchases later), and can import bank CSV exports to compare plan and
-reality.
+A self-hosted household savings planner. Monthly savings flow down a priority
+waterfall into colour-coded virtual envelopes (home costs, vacation, a new
+phone). Once a month you enter your bank balances and spread any difference
+over the flexible envelopes.
 
-> Status: foundation phase. See [docs/design.md](docs/design.md) for the full
-> design and roadmap.
+> Status: v2 in progress on the `v2` branch. See [docs/design.md](docs/design.md)
+> for the design.
 
 ## Concepts
 
-- **Real vs. forecast.** Real transactions (what the bank says happened) and
-  forecast items (what we expect) live in separate tables. The projection is
-  computed from both and never stored as fact.
-- **Virtual accounts.** Named pots (for example "House") that earmark part of
-  one real account. A real balance is split into pots plus an unallocated
-  remainder, so money is never counted twice.
-- **Agenda and goals.** Dated entries that can carry a goal, rated by how
-  likely the forecast is to meet it.
+- **One total.** Bank accounts only supply the actual total at month close;
+  envelopes are never tied to a bank account.
+- **Waterfall.** Savings = net income × save % per person. Locked fixed-cost
+  envelopes are paid first; flexible envelopes take a fixed € or a % of the
+  free savings; remainder envelopes split the rest evenly; Buffer takes what
+  is left.
+- **Month close.** Enter balances, tick big expenses; differences up to €50
+  go to Buffer, larger ones are spread with sliders over flexible envelopes.
+- **Agenda.** Milestones per envelope, coloured by whether the plan reaches them.
 - **One shared planner.** Several users, one admin; everyone sees the same data.
 
 ## Stack
@@ -152,4 +153,4 @@ docker-compose.yml  db + backend + frontend (+ local proxy)
 
 ## License
 
-Not chosen yet. Add a `LICENSE` file before making the repository public.
+MIT, see [LICENSE](LICENSE).
