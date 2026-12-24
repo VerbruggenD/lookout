@@ -56,6 +56,39 @@ export function periodLabel(monthIsoValue: string, startDay: number): string {
   return `${MONTHS_LONG[m - 1]} ${y} · ${startDay} ${MONTHS[m - 1]} – ${startDay - 1} ${MONTHS[next - 1]}`;
 }
 
+/** The budget month (first of the month, ISO) a day belongs to when months start on `startDay`. */
+export function periodOf(dayIso: string, startDay: number): string {
+  const [y, m, d] = parts(dayIso);
+  if (d >= startDay) return monthIso(y, m);
+  return m === 1 ? monthIso(y - 1, 12) : monthIso(y, m - 1);
+}
+
+/**
+ * When a goal or purchase ends: "Ends in March 2027", or once its month is
+ * over "Ends with the March 2027 close". Null for envelopes without an end.
+ */
+export function goalEndLabel(
+  envelope: Pick<Envelope, "kind" | "target_date">,
+  currentMonth: string,
+  startDay: number,
+): string | null {
+  if (!envelope.target_date || (envelope.kind !== "savings_goal" && envelope.kind !== "one_time_purchase")) return null;
+  const ends = periodOf(envelope.target_date, startDay);
+  return ends < currentMonth ? `Ends with the ${monthLong(ends)} close` : `Ends in ${monthLong(ends)}`;
+}
+
+/** "Starts saving in March 2027" while an envelope's start date lies ahead; otherwise null. */
+export function startLabel(
+  envelope: Pick<Envelope, "kind" | "start_date" | "spend_monthly">,
+  currentMonth: string,
+  startDay: number,
+): string | null {
+  if (!envelope.start_date || envelope.kind === "buffer") return null;
+  const starts = periodOf(envelope.start_date, startDay);
+  if (starts <= currentMonth) return null;
+  return `${envelope.spend_monthly ? "First paid" : "Starts saving"} in ${monthLong(starts)}`;
+}
+
 /** The day a budget month can be closed: "10 January" (or "1 January"). */
 export function closeDayLabel(monthIsoValue: string, startDay: number): string {
   const [, m] = parts(monthIsoValue);
@@ -113,7 +146,7 @@ export function ruleLabel(
   if (envelope.spend_monthly) return `${formatEuro(envelope.rule_value)} paid every month`;
   switch (envelope.rule_mode) {
     case "fixed":
-      return `${formatEuro(envelope.rule_value)} / month${cap}`;
+      return envelope.rule_value ? `${formatEuro(envelope.rule_value)} / month${cap}` : `Nothing monthly${cap}`;
     case "percent":
       return `${formatBp(envelope.rule_value)} of free savings${cap}`;
     case "remainder":
@@ -180,6 +213,39 @@ export function spreadEvenly(differenceCents: number, ids: number[]): Changes {
   return Object.fromEntries(ids.map((id, i) => [id, sign * (base + (i < extra ? 1 : 0))]));
 }
 
+// Starting point -------------------------------------------------------------
+
+export type StartingPoint = {
+  ready: boolean;
+  totalCents: number;
+  inEnvelopesCents: number;
+  toBufferCents: number;
+  /** The buffer's new opening balance; transfers already on the buffer stay. */
+  bufferOpeningCents: number;
+  overCommitted: boolean;
+};
+
+/** Today's bank balances (null = not a valid amount yet) against what envelopes already hold. */
+export function startingPoint(
+  accountCents: (number | null)[],
+  envelopes: Pick<Envelope, "kind" | "balance_cents" | "opening_balance_cents">[],
+): StartingPoint {
+  const ready = accountCents.length > 0 && accountCents.every((v) => v !== null);
+  const totalCents = accountCents.reduce<number>((sum, v) => sum + (v ?? 0), 0);
+  const buffer = envelopes.find((e) => e.kind === "buffer");
+  const inEnvelopesCents = envelopes.filter((e) => e.kind !== "buffer").reduce((sum, e) => sum + e.balance_cents, 0);
+  const bufferMoves = buffer ? buffer.balance_cents - buffer.opening_balance_cents : 0;
+  const toBufferCents = totalCents - inEnvelopesCents;
+  return {
+    ready,
+    totalCents,
+    inEnvelopesCents,
+    toBufferCents,
+    bufferOpeningCents: toBufferCents - bufferMoves,
+    overCommitted: ready && toBufferCents < 0,
+  };
+}
+
 // Chart ----------------------------------------------------------------------
 
 export type Band = { envelopeId: number; lower: number[]; upper: number[]; last: number };
@@ -215,4 +281,95 @@ export function spreadLabels(ys: number[], gap: number): number[] {
   const out = [...ys];
   for (const { y, i } of order) out[i] = y;
   return out;
+}
+
+// Chart cursor -------------------------------------------------------------------
+
+/** The month index nearest to a horizontal position in a chart of `count` months. */
+export function nearestIndex(px: number, left: number, innerWidth: number, count: number): number | null {
+  if (!Number.isFinite(px)) return null;
+  if (count <= 1 || innerWidth <= 0) return 0;
+  const i = Math.round(((px - left) / innerWidth) * (count - 1));
+  return Math.min(count - 1, Math.max(0, i));
+}
+
+/**
+ * Chart points show what is available at the start of a month: a month's end,
+ * after its income, is the start of the next month (December's pay days fund
+ * January). Without closed months this adds a "Now" point with today's
+ * balances: the start of the first open month. With closed months the last one
+ * already ends there.
+ */
+export function withNow(
+  months: ProjectionMonth[],
+  envelopes: Pick<Envelope, "id" | "balance_cents">[],
+  firstMonth: string,
+): ProjectionMonth[] {
+  if (months.some((m) => m.actual)) return months;
+  const items = envelopes.map((e) => ({
+    envelope_id: e.id,
+    balance_cents: e.balance_cents,
+    allocated_cents: 0,
+    income_cents: 0,
+    spent_cents: 0,
+    rebalance_cents: 0,
+    shortfall_cents: 0,
+  }));
+  const total = items.reduce((sum, i) => sum + i.balance_cents, 0);
+  const now = { month: addMonths(firstMonth, -1), actual: false, now: true, savings_cents: 0, free_cents: 0, total_cents: total, items };
+  return [now, ...months];
+}
+
+/** The month a chart point opens: the "Now" point opens its own month, a month's end the next. */
+export function pointMonth(month: Pick<ProjectionMonth, "month" | "now">): string {
+  // The "Now" point is stored as the month before the first open month.
+  return addMonths(month.month, 1);
+}
+
+/** Tooltip heading for a chart point: "Now · start of December 2026" or "Start of January 2027". */
+export function pointLabel(month: Pick<ProjectionMonth, "month" | "now">): string {
+  const opens = monthLong(pointMonth(month));
+  return month.now ? `Now · start of ${opens}` : `Start of ${opens}`;
+}
+
+/** Axis label for a chart point. */
+export function pointShort(month: Pick<ProjectionMonth, "month" | "now">): string {
+  return month.now ? "Now" : monthShort(pointMonth(month));
+}
+
+export type MonthDetailRow = { envelopeId: number; name: string; color: string; balanceCents: number; changeCents: number };
+
+/**
+ * What every envelope holds in month `index`, in chart order, with its change
+ * since the month before. Envelopes not in that month (not started, finished) are left out.
+ */
+export function monthDetail(
+  months: ProjectionMonth[],
+  index: number,
+  envelopes: Pick<Envelope, "id" | "name" | "color">[],
+): { month: string; actual: boolean; now: boolean; label: string; rows: MonthDetailRow[]; totalCents: number } | null {
+  const month = months[index];
+  if (!month) return null;
+  const previous = index > 0 ? months[index - 1] : null;
+  const rows: MonthDetailRow[] = [];
+  for (const envelope of envelopes) {
+    const item = month.items.find((i) => i.envelope_id === envelope.id);
+    if (!item) continue;
+    const before = previous?.items.find((i) => i.envelope_id === envelope.id)?.balance_cents ?? 0;
+    rows.push({
+      envelopeId: envelope.id,
+      name: envelope.name,
+      color: envelope.color,
+      balanceCents: item.balance_cents,
+      changeCents: previous ? item.balance_cents - before : 0,
+    });
+  }
+  return {
+    month: month.month,
+    actual: month.actual,
+    now: month.now === true,
+    label: pointLabel(month),
+    rows,
+    totalCents: rows.reduce((sum, r) => sum + r.balanceCents, 0),
+  };
 }

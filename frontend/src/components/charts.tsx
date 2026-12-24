@@ -5,7 +5,10 @@ import type { Envelope, ProjectionMonth } from "@/lib/api";
 import { LockIcon } from "@/components/bits";
 import {
   formatEuro,
-  monthShort,
+  formatSigned,
+  monthDetail,
+  nearestIndex,
+  pointShort,
   niceMax,
   ruleLabel,
   spreadLabels,
@@ -34,6 +37,7 @@ function useWidth<T extends Element>() {
 /** Stacked envelope balances: closed months (dots) and plan, one colour per envelope. */
 export function StackChart({ months, envelopes }: { months: ProjectionMonth[]; envelopes: Envelope[] }) {
   const [ref, width] = useWidth<SVGSVGElement>();
+  const [hover, setHover] = useState<number | null>(null);
   const ordered = chartOrder(envelopes);
   const H = 320;
   const narrow = width < 560;
@@ -50,9 +54,38 @@ export function StackChart({ months, envelopes }: { months: ProjectionMonth[]; e
     15,
   );
   const grid = [0, 0.25, 0.5, 0.75, 1].map((f) => f * max);
+  const detail = hover === null ? null : monthDetail(months, hover, ordered);
+
+  function pointAt(clientX: number, target: SVGSVGElement) {
+    const left = target.getBoundingClientRect().left;
+    const index = nearestIndex(clientX - left, pl, iw, months.length);
+    if (index !== null) setHover(index);
+  }
+
+  function onKey(event: React.KeyboardEvent) {
+    if (!months.length) return;
+    const current = hover ?? closed;
+    if (event.key === "ArrowRight") setHover(Math.min(months.length - 1, current + 1));
+    else if (event.key === "ArrowLeft") setHover(Math.max(0, current - 1));
+    else if (event.key === "Escape") setHover(null);
+    else return;
+    event.preventDefault();
+  }
 
   return (
-    <svg ref={ref} className="chart" role="img" aria-label="Envelope balances per month, stacked">
+    <div className="chart-wrap">
+    <svg
+      ref={ref}
+      className="chart"
+      role="img"
+      aria-label="Envelope balances per month, stacked. Use the arrow keys to read a month."
+      tabIndex={0}
+      onPointerMove={(e) => pointAt(e.clientX, e.currentTarget)}
+      onPointerDown={(e) => pointAt(e.clientX, e.currentTarget)}
+      onPointerLeave={() => setHover(null)}
+      onKeyDown={onKey}
+      onBlur={() => setHover(null)}
+    >
       {closed > 0 && (
         <rect x={pl} y={pt} width={x(closed - 1) - pl + (x(1) - x(0)) / 2} height={ih} fill="var(--ink)" opacity={0.05} />
       )}
@@ -95,11 +128,47 @@ export function StackChart({ months, envelopes }: { months: ProjectionMonth[]; e
       {months.map((m, i) =>
         !narrow || i % 2 === 0 ? (
           <text key={m.month} x={x(i)} y={H - 10} fontSize={12} textAnchor="middle" fill="var(--mute)">
-            {monthShort(m.month)}
+            {pointShort(m)}
           </text>
         ) : null,
       )}
+      {hover !== null && (
+        <g pointerEvents="none">
+          <line x1={x(hover)} x2={x(hover)} y1={pt} y2={pt + ih} stroke="var(--ink)" strokeWidth={1.5} strokeDasharray="4 3" />
+          {bands.map((band, b) =>
+            band.upper[hover] > band.lower[hover] ? (
+              <circle key={band.envelopeId} cx={x(hover)} cy={y(band.upper[hover])} r={4} fill={ordered[b].color} stroke="var(--panel)" strokeWidth={1.5} />
+            ) : null,
+          )}
+        </g>
+      )}
     </svg>
+    {detail && hover !== null && (
+      <div
+        className="chart-tip"
+        role="status"
+        style={x(hover) > width / 2 ? { right: width - x(hover) + 12 } : { left: x(hover) + 12 }}
+      >
+        <div className="tip-head">
+          <b>{detail.label}</b> <span className="mute">{detail.now ? "today" : detail.actual ? "closed" : "plan"}</span>
+        </div>
+        {detail.rows.map((r) => (
+          <div className="tip-row" key={r.envelopeId}>
+            <span className="dot" style={{ background: r.color }} />
+            <span>{r.name}</span>
+            <span className="num" style={{ color: r.balanceCents < 0 ? "var(--hot)" : undefined }}>{formatEuro(r.balanceCents)}</span>
+            <span className="num mute">{r.changeCents ? formatSigned(r.changeCents) : ""}</span>
+          </div>
+        ))}
+        <div className="tip-row tip-total">
+          <span />
+          <span>Total</span>
+          <span className="num">{formatEuro(detail.totalCents)}</span>
+          <span />
+        </div>
+      </div>
+    )}
+    </div>
   );
 }
 

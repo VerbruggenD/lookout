@@ -5,7 +5,7 @@ import { RequireAuth } from "@/components/require-auth";
 import { Loading } from "@/components/bits";
 import { MonthBar, StackChart } from "@/components/charts";
 import { fetchProjection, type Projection, type ProjectionMilestone } from "@/lib/api";
-import { dayLabel, formatEuro, monthLong, periodLabel, STATUS_LABEL } from "@/lib/plan";
+import { addMonths, dayLabel, formatEuro, monthLong, periodLabel, STATUS_LABEL, withNow } from "@/lib/plan";
 import { useLoad } from "@/lib/use-load";
 
 const load = () => fetchProjection(12);
@@ -62,7 +62,7 @@ function Dashboard() {
           </div>
           <div>
             <b>{formatEuro(plan.at(-1)?.total_cents ?? 0)}</b>
-            <span>planned by {monthLong(plan.at(-1)?.month ?? data.first_month)}</span>
+            <span>planned at the start of {monthLong(addMonths(plan.at(-1)?.month ?? data.first_month, 1))}</span>
           </div>
         </div>
       </div>
@@ -80,12 +80,17 @@ function Dashboard() {
       )}
 
       <section className="panel" aria-label="Envelope projection">
-        <StackChart months={data.months} envelopes={data.envelopes} />
+        <StackChart
+          months={withNow(data.months, data.envelopes, data.first_month)}
+          envelopes={[...data.envelopes, ...data.past_envelopes]}
+        />
         {next && (
           <div style={{ marginTop: 8 }}>
             <p className="small">
               <b>{periodLabel(next.month, data.month_start_day)}</b>{" "}
-              <span className="mute">· where this month&apos;s savings go</span>
+              <span className="mute">
+                · where this month&apos;s income goes, to spend from {monthLong(addMonths(next.month, 1))}
+              </span>
             </p>
             <MonthBar month={next} envelopes={data.envelopes} />
           </div>

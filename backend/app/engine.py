@@ -80,7 +80,7 @@ class Envelope:
     balance_cents: int = 0
     target_cents: int | None = None
     target_month: date | None = None
-    start_month: date | None = None
+    start_date: date | None = None  # saves from the budget month of this day
     spend_monthly: bool = False  # fixed costs paid out every month (a loan), not saved
 
     @property
@@ -107,6 +107,7 @@ class EnvelopeMonth:
     allocated_cents: int = 0
     spent_cents: int = 0
     shortfall_cents: int = 0
+    rebalance_cents: int = 0  # a finished purchase's leftover moving to the buffer (signed)
 
     @property
     def before_spend_cents(self) -> int:
@@ -114,7 +115,7 @@ class EnvelopeMonth:
 
     @property
     def end_cents(self) -> int:
-        return self.before_spend_cents - self.spent_cents
+        return self.before_spend_cents - self.spent_cents + self.rebalance_cents
 
 
 @dataclass
@@ -183,14 +184,20 @@ def monthly_savings_cents(people: Iterable[Person]) -> int:
     return sum(p.net_income_cents * p.save_bp // BP_SCALE for p in people)
 
 
+def goal_month(envelope: Envelope, start_day: int = 1) -> date | None:
+    """The budget month a goal or purchase ends in; ``None`` when it never ends."""
+    if envelope.kind not in (Kind.SAVINGS_GOAL, Kind.ONE_TIME_PURCHASE):
+        return None
+    if envelope.target_month is None:
+        return None
+    return period_of(envelope.target_month, start_day)
+
+
 def _active(envelope: Envelope, month: date, start_day: int) -> bool:
-    if envelope.start_month is not None and month < month_start(envelope.start_month):
+    if envelope.start_date is not None and month < period_of(envelope.start_date, start_day):
         return False
-    return not (
-        envelope.kind is Kind.ONE_TIME_PURCHASE
-        and envelope.target_month is not None
-        and month > period_of(envelope.target_month, start_day)
-    )
+    ends = goal_month(envelope, start_day)
+    return ends is None or month <= ends
 
 
 def _room(envelope: Envelope, row: EnvelopeMonth) -> int | None:
@@ -280,6 +287,21 @@ def simulate_month(
         count = occurs(item)
         if count and item.direction is Direction.OUT and item.envelope_id in rows:
             rows[item.envelope_id].spent_cents += item.amount_cents * count
+
+    # A goal ends in its month: a savings goal (a vacation) spends what it holds;
+    # whatever a purchase has left after buying moves to the buffer.
+    for envelope in ordered:
+        if goal_month(envelope, start_day) != month:
+            continue
+        row = rows[envelope.id]
+        rest = row.end_cents
+        if rest <= 0:
+            continue
+        if envelope.kind is Kind.SAVINGS_GOAL or buffer is None:
+            row.spent_cents += rest
+        else:
+            row.rebalance_cents -= rest
+            rows[buffer.id].rebalance_cents += rest
 
     return MonthResult(month, savings, free, left, [rows[e.id] for e in ordered])
 

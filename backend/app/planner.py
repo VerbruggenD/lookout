@@ -75,6 +75,18 @@ async def balances(session: AsyncSession, until: dt.date | None = None) -> dict[
     return {envelope_id: opening + sums.get(envelope_id, 0) for envelope_id, opening in rows}
 
 
+def add_transfer(
+    session: AsyncSession, source: int, target: int, amount: int, day: dt.date, note: str
+) -> None:
+    """Move money between two envelopes; the total stays the same."""
+    session.add_all(
+        [
+            Move(envelope_id=source, amount_cents=-amount, reason="transfer", date=day, note=note),
+            Move(envelope_id=target, amount_cents=amount, reason="transfer", date=day, note=note),
+        ]
+    )
+
+
 async def buffer_envelope(session: AsyncSession) -> Envelope:
     buffer = await session.scalar(select(Envelope).where(Envelope.kind == engine.Kind.BUFFER))
     if buffer is None:  # pragma: no cover - created by the migration
@@ -150,7 +162,7 @@ async def engine_inputs(session: AsyncSession) -> EngineInputs:
                 balance_cents=current.get(row.id, 0),
                 target_cents=row.target_cents,
                 target_month=row.target_date,
-                start_month=row.start_month,
+                start_date=row.start_date,
                 spend_monthly=row.spend_monthly,
             )
             for row in rows
@@ -215,6 +227,22 @@ async def _history(
             )
             for row in rows
         ]
+        # Archived envelopes (finished goals) only show in the months they took part in.
+        archived = {row.id for row in rows if row.is_archived}
+        items = [
+            i
+            for i in items
+            if i.envelope_id not in archived
+            or any(
+                (
+                    i.balance_cents,
+                    i.allocated_cents,
+                    i.income_cents,
+                    i.spent_cents,
+                    i.rebalance_cents,
+                )
+            )
+        ]
         result.append(
             ProjectionMonth(
                 month=close.month,
@@ -244,6 +272,11 @@ async def projection(session: AsyncSession, months: int, today: dt.date) -> Proj
         first, count, inputs.people, inputs.envelopes, inputs.planned, start_day
     )
 
+    ended = {
+        e.id: month
+        for e in inputs.envelopes
+        if (month := engine.goal_month(e, start_day)) is not None
+    }
     planned_months = [
         ProjectionMonth(
             month=r.month,
@@ -258,9 +291,13 @@ async def projection(session: AsyncSession, months: int, today: dt.date) -> Proj
                     allocated_cents=row.allocated_cents,
                     income_cents=row.income_cents,
                     spent_cents=row.spent_cents,
+                    rebalance_cents=row.rebalance_cents,
                     shortfall_cents=row.shortfall_cents,
                 )
                 for row in r.envelopes
+                if not (row.envelope_id in ended and ended[row.envelope_id] < r.month)
+                or row.start_cents
+                or row.end_cents
             ],
         )
         for r in results
@@ -313,6 +350,10 @@ async def projection(session: AsyncSession, months: int, today: dt.date) -> Proj
         and engine.occurrences_in_month(item, r.month, start_day)
     ]
 
+    every_row = await envelopes(session, archived=True)
+    everything_balances = inputs.balances
+    history = await _history(session, every_row, 12, start_day)
+    in_history = {i.envelope_id for m in history for i in m.items}
     return ProjectionRead(
         month_start_day=start_day,
         current_month=engine.period_of(today, start_day),
@@ -320,7 +361,12 @@ async def projection(session: AsyncSession, months: int, today: dt.date) -> Proj
         last_closed_month=latest.month if latest else None,
         monthly_savings_cents=engine.monthly_savings_cents(inputs.people),
         envelopes=[read_envelope(row, inputs.balances.get(row.id, 0)) for row in inputs.rows],
-        months=[*await _history(session, inputs.rows, 12, start_day), *planned_months],
+        months=[*history, *planned_months],
+        past_envelopes=[
+            read_envelope(row, everything_balances.get(row.id, 0))
+            for row in every_row
+            if row.is_archived and row.id in in_history
+        ],
         milestones=milestone_reads,
         expenses=expenses,
     )
@@ -351,19 +397,37 @@ async def _open_month_result(
     return result, inputs
 
 
+def _finishes(envelope: engine.Envelope, month: dt.date, inputs: EngineInputs) -> bool:
+    return engine.goal_month(envelope, inputs.start_day) == month
+
+
 async def close_preview(session: AsyncSession, month: dt.date, today: dt.date) -> ClosePreview:
     result, inputs = await _open_month_result(session, month, today)
     titles = {p.id: p.title for p in inputs.planned_rows}
+    planned_out: dict[int, int] = defaultdict(int)
+    for item in inputs.planned:
+        if item.direction is engine.Direction.OUT and item.envelope_id is not None:
+            count = engine.occurrences_in_month(item, month, inputs.start_day)
+            planned_out[item.envelope_id] += item.amount_cents * count
     payouts: list[ClosePreviewItem] = []
-    for row in inputs.rows:
+    for row, envelope in zip(inputs.rows, inputs.envelopes, strict=True):
         month_row = result.get(row.id)
-        if row.spend_monthly and month_row is not None and month_row.allocated_cents:
+        if month_row is None:
+            continue
+        if row.spend_monthly and month_row.allocated_cents:
+            amount = month_row.allocated_cents
+        elif envelope.kind is engine.Kind.SAVINGS_GOAL and _finishes(envelope, month, inputs):
+            # The goal is spent in its month: offer what it holds, to be corrected.
+            amount = month_row.before_spend_cents - planned_out[row.id]
+        else:
+            continue
+        if amount > 0:
             payouts.append(
                 ClosePreviewItem(
                     planned_item_id=None,
                     envelope_id=row.id,
                     title=row.name,
-                    amount_cents=month_row.allocated_cents,
+                    amount_cents=amount,
                 )
             )
     planned = [
@@ -484,15 +548,69 @@ async def create_close(
         )
     for envelope_id, amount in adjustments:
         move(envelope_id, amount, "rebalance")
+
+    # Goals and purchases end with the close of their month: what is left (or
+    # missing) is settled with the buffer, and the envelope is archived.
+    for row, envelope in zip(inputs.rows, inputs.envelopes, strict=True):
+        if not _finishes(envelope, data.month, inputs):
+            continue
+        month_row = result.get(row.id)
+        left = month_row.before_spend_cents if month_row else envelope.balance_cents
+        left -= sum(s.amount_cents for s in data.spent if s.envelope_id == row.id)
+        left += sum(amount for envelope_id, amount in adjustments if envelope_id == row.id)
+        move(row.id, -left, "rebalance", note=f"{row.name} finished")
+        move(buffer.id, left, "rebalance", note=f"{row.name} finished")
+        row.is_archived = True
+        row.finished_close_id = close.id
     await session.commit()
     await session.refresh(close)
     return close
 
 
-async def delete_latest_close(session: AsyncSession) -> None:
+async def delete_latest_close(session: AsyncSession, today: dt.date) -> None:
+    """Undo the latest close.
+
+    Envelopes archived since the close had their balance, including what the
+    close gave them, moved to the buffer. Removing the close would leave them
+    with a hidden balance, so it is settled against the buffer again.
+    """
     latest = await last_close(session)
     if latest is None:
         raise not_found("Month close")
+    finished = (
+        await session.scalars(select(Envelope).where(Envelope.finished_close_id == latest.id))
+    ).all()
+    for envelope in finished:
+        envelope.is_archived = False
+        envelope.finished_close_id = None
     await session.execute(delete(Move).where(Move.close_id == latest.id))
     await session.delete(latest)
+    await session.flush()
+
+    archived = (await session.scalars(select(Envelope).where(Envelope.is_archived))).all()
+    left = await balances(session)
+    buffer = await buffer_envelope(session)
+    for envelope in archived:
+        balance = left.get(envelope.id, 0)
+        if not balance:
+            continue
+        note = f"Undo {latest.month:%B %Y} close: settle archived {envelope.name}"
+        session.add_all(
+            [
+                Move(
+                    envelope_id=envelope.id,
+                    amount_cents=-balance,
+                    reason="transfer",
+                    date=today,
+                    note=note,
+                ),
+                Move(
+                    envelope_id=buffer.id,
+                    amount_cents=balance,
+                    reason="transfer",
+                    date=today,
+                    note=note,
+                ),
+            ]
+        )
     await session.commit()

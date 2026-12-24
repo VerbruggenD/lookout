@@ -57,6 +57,6 @@ async def create_close(
 
 
 @router.delete("/latest", status_code=status.HTTP_204_NO_CONTENT)
-async def undo_latest_close(session: Session, _: CurrentUser) -> Response:
-    await planner.delete_latest_close(session)
+async def undo_latest_close(session: Session, _: CurrentUser, today: Today) -> Response:
+    await planner.delete_latest_close(session, today)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -114,12 +114,16 @@ class Envelope(Base):
     color: Mapped[str] = mapped_column(String(7), nullable=False)
     target_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     target_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
-    start_month: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    start_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
     opening_balance_cents: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=text("0")
     )
     is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     spend_monthly: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    # Set when the close of the goal month finished (archived) the envelope; undo restores it.
+    finished_close_id: Mapped[int | None] = mapped_column(
+        ForeignKey("month_closes.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = _created_at()
 
 

@@ -12,6 +12,7 @@ import {
   fetchProjection,
   fetchRealAccounts,
   undoLatestClose,
+  updateEnvelope,
   type ClosePreview,
   type Envelope,
   type MonthClose,
@@ -27,6 +28,7 @@ import {
   monthLong,
   periodLabel,
   spreadEvenly,
+  startingPoint,
   type Changes,
 } from "@/lib/plan";
 import { attempt, useLoad } from "@/lib/use-load";
@@ -56,6 +58,17 @@ function Close() {
     <>
       <h1>Month close</h1>
       {done && <p className="ok" role="status">{done}</p>}
+      {closes.length === 0 && (
+        <StartingPoint
+          envelopes={projection.envelopes}
+          accounts={accounts.filter((a) => a.is_active)}
+          onChanged={reload}
+          onSaved={(text) => {
+            setDone(text);
+            reload();
+          }}
+        />
+      )}
       {preview ? (
         <Wizard
           key={preview.month}
@@ -81,6 +94,115 @@ function Close() {
       )}
       <History closes={closes} onUndone={() => { setDone("Latest close undone."); reload(); }} />
     </>
+  );
+}
+
+function StartingPoint({
+  envelopes,
+  accounts,
+  onChanged,
+  onSaved,
+}: {
+  envelopes: Envelope[];
+  accounts: RealAccount[];
+  onChanged: () => void;
+  onSaved: (text: string) => void;
+}) {
+  const [balances, setBalances] = useState<Record<number, string>>({});
+  const [newAccount, setNewAccount] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const buffer = envelopes.find((e) => e.kind === "buffer");
+  const others = envelopes.filter((e) => e.kind !== "buffer");
+  const point = startingPoint(
+    accounts.map((a) => parseEuroToCents(balances[a.id] ?? "")),
+    envelopes,
+  );
+  const { ready, overCommitted } = point;
+  const total = point.totalCents;
+  const inEnvelopes = point.inEnvelopesCents;
+  const toBuffer = point.toBufferCents;
+
+  async function addAccount() {
+    if (!newAccount.trim()) return;
+    if (await attempt(() => createRealAccount(newAccount.trim()), setError)) {
+      setNewAccount("");
+      onChanged();
+    }
+  }
+
+  async function save() {
+    if (!buffer || !ready || overCommitted) return;
+    setBusy(true);
+    const ok = await attempt(
+      () => updateEnvelope(buffer.id, { opening_balance_cents: point.bufferOpeningCents }),
+      setError,
+    );
+    setBusy(false);
+    if (ok) onSaved(`Starting point set: ${formatEuro(total)} in the bank, ${formatEuro(toBuffer)} in Buffer.`);
+  }
+
+  return (
+    <section className="panel form">
+      <h2>Starting point</h2>
+      <p className="small mute">
+        Enter what is in your bank accounts today. Money already in envelopes counts first; the rest goes to Buffer. From
+        the first month close on, the close keeps this up to date.
+      </p>
+      {accounts.map((a) => (
+        <label key={a.id} className="field">
+          {a.name} (€)
+          <input
+            id={`start-${a.id}`}
+            inputMode="decimal"
+            value={balances[a.id] ?? ""}
+            onChange={(e) => setBalances({ ...balances, [a.id]: e.target.value })}
+            placeholder="0"
+          />
+        </label>
+      ))}
+      <div className="row">
+        <input
+          id="start-new-account"
+          aria-label="New bank account"
+          value={newAccount}
+          onChange={(e) => setNewAccount(e.target.value)}
+          placeholder={accounts.length ? "Another bank account" : "First bank account, e.g. Current account"}
+        />
+        <button type="button" onClick={() => void addAccount()} disabled={!newAccount.trim()}>
+          Add account
+        </button>
+      </div>
+      {ready && (
+        <>
+          <div className="seg" style={{ height: 30 }} aria-hidden="true">
+            {others
+              .filter((e) => e.balance_cents > 0)
+              .map((e) => (
+                <div key={e.id} style={{ flex: e.balance_cents, background: e.color }} title={e.name} />
+              ))}
+            {toBuffer > 0 && buffer && <div style={{ flex: toBuffer, background: buffer.color }} title="Buffer" />}
+          </div>
+          <p className="small">
+            <b>{formatEuro(total)}</b> in the bank = <b>{formatEuro(inEnvelopes)}</b> already in envelopes +{" "}
+            <b>{formatEuro(toBuffer)}</b> to Buffer
+          </p>
+          {overCommitted && (
+            <p className="error" role="alert">
+              Your envelopes hold {formatEuro(inEnvelopes)}, more than the {formatEuro(total)} in the bank. Lower an
+              envelope&apos;s starting amount first.
+            </p>
+          )}
+        </>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="row">
+        <button type="button" className="primary" disabled={!ready || overCommitted || busy} onClick={() => void save()}>
+          Set starting point
+        </button>
+      </div>
+    </section>
   );
 }
 

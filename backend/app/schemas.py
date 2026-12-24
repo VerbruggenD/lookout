@@ -71,8 +71,10 @@ def check_rule(kind: str, mode: str, value: int, target: int | None, target_date
         raise ValueError("choose fixed, percent or remainder")
     if kind in (Kind.FIXED_COSTS, Kind.ONE_TIME_PURCHASE) and mode != Mode.FIXED:
         raise ValueError("fixed costs and one-time purchases use a fixed amount")
-    if mode == Mode.FIXED and value <= 0:
-        raise ValueError("a fixed amount must be more than zero")
+    if mode == Mode.FIXED and value < 0:
+        raise ValueError("a fixed amount cannot be negative")
+    if mode == Mode.FIXED and value == 0 and kind == Kind.FIXED_COSTS:
+        raise ValueError("fixed costs need a monthly amount")
     if mode == Mode.PERCENT and not 0 < value <= 10_000:
         raise ValueError("a percentage must be between 0.01% and 100%")
     if kind == Kind.ONE_TIME_PURCHASE and (target is None or target_date is None):
@@ -87,8 +89,9 @@ class EnvelopeCreate(BaseModel):
     color: Color | None = None
     target_cents: PositiveCents | None = None
     target_date: dt.date | None = None
-    start_month: dt.date | None = None
-    opening_balance_cents: Cents = 0
+    start_date: dt.date | None = None
+    # Money already saved for it: moved out of the buffer, so the total stays the same.
+    from_buffer_cents: Annotated[int, Field(ge=0, le=2_000_000_000)] = 0
     spend_monthly: bool = False
 
     @model_validator(mode="after")
@@ -98,6 +101,8 @@ class EnvelopeCreate(BaseModel):
         check_rule(self.kind, self.rule_mode, self.rule_value, self.target_cents, self.target_date)
         if self.spend_monthly and self.kind != Kind.FIXED_COSTS:
             raise ValueError("only fixed costs can be paid out every month")
+        if self.start_date and self.target_date and self.start_date > self.target_date:
+            raise ValueError("start saving before the goal date")
         return self
 
 
@@ -108,8 +113,8 @@ class EnvelopeUpdate(BaseModel):
     color: Color | None = None
     target_cents: PositiveCents | None = None
     target_date: dt.date | None = None
-    start_month: dt.date | None = None
-    opening_balance_cents: Cents | None = None
+    start_date: dt.date | None = None
+    opening_balance_cents: Cents | None = None  # the buffer only, before the first close
     spend_monthly: bool | None = None
 
 
@@ -123,7 +128,7 @@ class EnvelopeRead(ORM):
     color: str
     target_cents: int | None
     target_date: dt.date | None
-    start_month: dt.date | None
+    start_date: dt.date | None
     opening_balance_cents: int
     is_archived: bool
     spend_monthly: bool
@@ -292,6 +297,7 @@ class ProjectionRead(BaseModel):
     last_closed_month: dt.date | None
     monthly_savings_cents: int
     envelopes: list[EnvelopeRead]
+    past_envelopes: list[EnvelopeRead] = []  # finished or deleted envelopes in the history
     months: list[ProjectionMonth]
     milestones: list[ProjectionMilestone]
     expenses: list[ProjectionExpense]

@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { HeadroomNote } from "@/components/headroom";
+import { bufferHeadroom } from "@/lib/headroom";
 import { RequireAuth } from "@/components/require-auth";
 import { Loading, Modal } from "@/components/bits";
 import {
@@ -21,7 +23,7 @@ import { centsToEuroInput, parseEuroToCents } from "@/lib/money";
 import { dayLabel, formatEuro, monthShort, monthsBetween, STATUS_LABEL } from "@/lib/plan";
 import { attempt, useLoad } from "@/lib/use-load";
 
-const load = () => Promise.all([fetchProjection(12), fetchPlanned()]);
+const load = () => Promise.all([fetchProjection(36), fetchPlanned()]);
 
 const STATUS_COLOR: Record<string, string> = {
   reached: "var(--ok)",
@@ -204,6 +206,14 @@ function AddPlanned({ projection, onDone }: { projection: Projection; onDone: ()
   const [amount, setAmount] = useState("");
   const [repeat, setRepeat] = useState<Repeat>("none");
   const [error, setError] = useState<string | null>(null);
+  const headroom = date
+    ? bufferHeadroom(projection, {
+        dayIso: date,
+        direction,
+        envelopeId: envelope ? Number(envelope) : null,
+        cents: parseEuroToCents(amount) ?? 0,
+      })
+    : null;
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -275,6 +285,8 @@ function AddPlanned({ projection, onDone }: { projection: Projection; onDone: ()
         </label>
         <button type="submit" className="primary">Add</button>
       </form>
+      <HeadroomNote headroom={headroom} />
+      {headroom && repeat !== "none" && <p className="small mute">Headroom shown for the first time it happens.</p>}
       {error && <p className="error">{error}</p>}
     </section>
   );

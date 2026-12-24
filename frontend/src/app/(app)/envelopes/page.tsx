@@ -15,10 +15,19 @@ import {
   type EnvelopeUpdate,
 } from "@/lib/api";
 import { centsToEuroInput, parseEuroToCents } from "@/lib/money";
-import { formatBp, formatEuro, KIND_LABEL, monthLong, parsePercentToBp, ruleLabel } from "@/lib/plan";
+import {
+  formatBp,
+  formatEuro,
+  goalEndLabel,
+  KIND_LABEL,
+  monthLong,
+  parsePercentToBp,
+  ruleLabel,
+  startLabel,
+} from "@/lib/plan";
 import { attempt, useLoad } from "@/lib/use-load";
 
-const load = () => fetchProjection(3);
+const load = () => fetchProjection(36);
 
 export default function EnvelopesPage() {
   return (
@@ -80,6 +89,12 @@ function Envelopes() {
                 <div className="small mute">
                   {KIND_LABEL[e.kind]} · {ruleLabel(e)}
                 </div>
+                {startLabel(e, data.current_month, data.month_start_day) && (
+                  <div className="small mute">{startLabel(e, data.current_month, data.month_start_day)}</div>
+                )}
+                {goalEndLabel(e, data.current_month, data.month_start_day) && (
+                  <div className="small mute">{goalEndLabel(e, data.current_month, data.month_start_day)}</div>
+                )}
               </div>
               <div className="num" style={{ color: e.balance_cents < 0 ? "var(--hot)" : undefined }}>
                 {formatEuro(e.balance_cents)}
@@ -132,6 +147,7 @@ function Envelopes() {
 
       {adding && (
         <NewEnvelopeDialog
+          plan={data}
           envelopes={data.envelopes}
           firstMonth={data.first_month}
           onClose={() => setAdding(false)}
@@ -219,19 +235,25 @@ function EditDialog({ envelope, onClose, onSaved }: { envelope: Envelope; onClos
     envelope.rule_mode === "percent" ? formatBp(envelope.rule_value).replace("%", "") : centsToEuroInput(envelope.rule_value),
   );
   const [target, setTarget] = useState(envelope.target_cents ? centsToEuroInput(envelope.target_cents) : "");
-  const [opening, setOpening] = useState(centsToEuroInput(envelope.opening_balance_cents));
+  const [startDate, setStartDate] = useState(envelope.start_date ?? "");
   const [payMonthly, setPayMonthly] = useState(envelope.spend_monthly);
   const [error, setError] = useState<string | null>(null);
 
   async function save() {
     const update: EnvelopeUpdate = { name: name.trim(), color };
-    const openingCents = parseEuroToCents(opening);
-    if (openingCents === null) return setError("The opening balance is not a valid amount");
-    update.opening_balance_cents = openingCents;
     if (envelope.kind === "fixed_costs") update.spend_monthly = payMonthly;
+    if (!isBuffer) {
+      if (startDate && envelope.target_date && startDate > envelope.target_date) {
+        return setError("Start saving before the goal date");
+      }
+      update.start_date = startDate || null;
+    }
     if (!isBuffer && envelope.rule_mode === "fixed") {
-      const cents = parseEuroToCents(value);
-      if (!cents || cents <= 0) return setError("Enter the monthly amount");
+      // Fixed costs need an amount; a goal or purchase may save nothing monthly.
+      const cents = value.trim() ? parseEuroToCents(value) : 0;
+      if (cents === null || cents < 0 || (envelope.kind === "fixed_costs" && cents === 0)) {
+        return setError("Enter the monthly amount");
+      }
       update.rule_value = cents;
     }
     if (envelope.rule_mode === "percent") {
@@ -272,16 +294,21 @@ function EditDialog({ envelope, onClose, onSaved }: { envelope: Envelope; onClos
             <input id="ed-target" inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} />
           </label>
         )}
+        {!isBuffer && (
+          <label className="field">
+            Start saving on (optional)
+            <input id="ed-start" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+          </label>
+        )}
         {envelope.kind === "fixed_costs" && (
           <label className="row">
             <input id="ed-monthly" type="checkbox" checked={payMonthly} onChange={(e) => setPayMonthly(e.target.checked)} />
             Paid every month (a loan or rent): nothing builds up
           </label>
         )}
-        <label className="field">
-          Opening balance (€)
-          <input id="ed-opening" inputMode="decimal" value={opening} onChange={(e) => setOpening(e.target.value)} />
-        </label>
+        <p className="small mute">
+          To put money in or take it out, use Move money: it always comes from or goes to another envelope.
+        </p>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="spread">

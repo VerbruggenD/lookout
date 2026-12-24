@@ -19,6 +19,9 @@ short form. If a feature needs an explanation, it is too complicated.
 | Envelopes | Virtual pots with a colour, a type, a rule and a priority. Their balances always add up to the actual total after a close. |
 | Waterfall | Each month the savings pay the locked envelopes first; flexible envelopes then share the rest (section 3). |
 | Month close | Enter balances, tick the big expenses, spread the difference. Locked envelopes never move. |
+| Start date | Optional on every envelope: until the budget month of that day it takes nothing and misses nothing, so future goals and loans can be planned now. |
+| Starting point | Before the first close: today's bank balances; what envelopes do not already hold becomes Buffer's opening balance. |
+| Goals end | A goal or purchase with a date saves until its budget month and is spent then. Closing that month settles what is left (or missing) with Buffer and archives the envelope; undoing the close restores it. Archived envelopes stay in the history chart. |
 | Buffer | Built-in envelope, cannot be deleted. Takes whatever is left over, including unspent day-to-day money. |
 | Budget month | Starts on a household day (1–28). With 10, "December" runs 10 Dec – 9 Jan, so a pay day around the 27th, one around the 7th of the next month and the loan payment all fall in one month. |
 
@@ -28,8 +31,8 @@ short form. If a feature needs an explanation, it is too complicated.
 | --- | --- | --- | --- | --- |
 | Fixed costs, paid every month | Home loan, rent | Fixed € per month | Yes | Spent in the same month; the balance stays at €0 |
 | Fixed costs, saved for bills | Energy, insurance | Fixed € per month | Yes | Builds up; planned bills are paid from it |
-| Savings goal | Vacation, renovation | Fixed €, % of free savings, or remainder | No | Optional target (cap) and milestones |
-| One-time purchase | New phone | Fixed € per month, suggested from target and date | No | Purchase is a planned expense; stops receiving after its date |
+| Savings goal | Vacation, renovation | Fixed € (€0 allowed), % of free savings, or remainder | No | Optional target (cap), milestones and goal date; with a goal date it is spent in that month and ends |
+| One-time purchase | New phone | Fixed € per month (€0 allowed), suggested from target, date and what is already saved | No | Purchase is a planned expense; the leftover goes to Buffer and the envelope ends in its month |
 | Buffer | Buffer | Takes what is left | No | Exactly one, built in |
 
 **One-time income** (holiday pay, year-end bonus, tax refund) is not an
@@ -101,6 +104,10 @@ flowchart LR
   `spent` (ticked expenses) and `rebalance` (the difference). Only the latest
   close can be undone.
 - Months are closed in order; the first close can be any month.
+- The close of a goal's month lists the goal as an expense (what it holds,
+  minus planned expenses on it) to correct to the real cost. After the close,
+  the rest moves to Buffer (`rebalance` moves of that close) and the envelope
+  is archived with `finished_close_id`, so undo can bring it back.
 
 Between closes, money can be moved between envelopes at any time (a
 `transfer`: two moves that add up to zero).
@@ -111,7 +118,7 @@ Between closes, money can be moved between envelopes at any time (a
 erDiagram
   people { text name int net_income_cents int save_bp int sort_order }
   household { int month_start_day }
-  envelopes { text name text kind text rule_mode int rule_value int priority text color int target_cents date target_date date start_month int opening_balance_cents bool is_archived bool spend_monthly }
+  envelopes { text name text kind text rule_mode int rule_value int priority text color int target_cents date target_date date start_date int opening_balance_cents bool is_archived bool spend_monthly int finished_close_id }
   milestones { int envelope_id text title date date int amount_cents }
   planned_items { int envelope_id text direction text title int amount_cents date date text repeat date end_date }
   real_accounts { text name int sort_order bool is_active }
@@ -132,6 +139,8 @@ erDiagram
   `rule_mode`: `fixed | percent | remainder | none` (buffer only). Locked =
   `kind = fixed_costs`, which only allows `fixed`. `spend_monthly` (fixed
   costs only) pays the allocation out in the same month.
+- `start_date` (optional, any envelope) is the day saving starts; the engine
+  maps it to its budget month and must not lie after `target_date`.
 - `household` has exactly one row; `month_start_day` is 1–28 (default 1).
   Budget months are stored as the first day of the calendar month they start in.
 - Envelope balance = `opening_balance_cents` + Σ moves. No balance column that

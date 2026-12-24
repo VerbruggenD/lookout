@@ -42,7 +42,7 @@ export type Envelope = {
   color: string;
   target_cents: number | null;
   target_date: string | null;
-  start_month: string | null;
+  start_date: string | null;
   opening_balance_cents: number;
   is_archived: boolean;
   /** Fixed costs paid out every month (a loan) instead of saved up. */
@@ -58,11 +58,15 @@ export type EnvelopeInput = {
   color?: string | null;
   target_cents?: number | null;
   target_date?: string | null;
-  start_month?: string | null;
-  opening_balance_cents?: number;
+  start_date?: string | null;
+  /** Money already saved for it: moved out of Buffer, so the total stays the same. */
+  from_buffer_cents?: number;
   spend_monthly?: boolean;
 };
-export type EnvelopeUpdate = Partial<Omit<EnvelopeInput, "kind">>;
+export type EnvelopeUpdate = Partial<Omit<EnvelopeInput, "kind" | "from_buffer_cents">> & {
+  /** Buffer only, before the first month close: the starting point. */
+  opening_balance_cents?: number;
+};
 
 export type Milestone = { id: number; envelope_id: number; title: string; date: string; amount_cents: number };
 export type MilestoneInput = Omit<Milestone, "id">;
@@ -95,6 +99,8 @@ export type ProjectionItem = {
 export type ProjectionMonth = {
   month: string;
   actual: boolean;
+  /** Set on the "Now" point the dashboard adds: today's balances, not a month's end. */
+  now?: boolean;
   savings_cents: number;
   free_cents: number;
   total_cents: number;
@@ -118,6 +124,7 @@ export type Projection = {
   month_start_day: number;
   /** The budget month today falls in. */
   current_month: string;
+  past_envelopes: Envelope[];
   first_month: string;
   last_closed_month: string | null;
   monthly_savings_cents: number;

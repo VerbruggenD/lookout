@@ -390,6 +390,21 @@ def test_archiving_moves_the_balance_to_the_buffer(client: TestClient) -> None:
     assert any(e["id"] == ids["vac"] and e["is_archived"] for e in archived)
 
 
+def test_undoing_a_close_after_archiving_takes_the_money_back_from_the_buffer(
+    client: TestClient,
+) -> None:
+    CLOCK["today"] = AFTER_JANUARY
+    ids = setup_plan(client)
+    account = post(client, "/api/real-accounts", {"name": "Current"})["id"]
+    post(client, "/api/closes", close_body(account, 404_500))
+    assert client.delete(f"/api/envelopes/{ids['vac']}").status_code == 204
+
+    assert client.delete("/api/closes/latest").status_code == 204
+
+    everything = client.get("/api/envelopes?archived=true").json()
+    assert {e["balance_cents"] for e in everything} == {0}
+
+
 def test_transfer_between_envelopes(client: TestClient) -> None:
     ids = setup_plan(client)
 

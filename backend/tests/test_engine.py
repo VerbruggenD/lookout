@@ -128,14 +128,14 @@ def test_targets_cap_fixed_and_percent_envelopes() -> None:
     assert rows[9] == 404_500 - 10_000
 
 
-def test_start_month_and_purchase_date_limit_one_time_purchases() -> None:
+def test_start_date_and_purchase_date_limit_one_time_purchases() -> None:
     phone = env(
         3,
         Kind.ONE_TIME_PURCHASE,
         Mode.FIXED,
         25_000,
         target_cents=90_000,
-        start_month=date(2027, 2, 1),
+        start_date=date(2027, 2, 1),
         target_month=date(2027, 3, 1),
     )
     results = project(JAN, 4, PEOPLE, [phone, BUFFER], [])

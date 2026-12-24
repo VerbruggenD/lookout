@@ -7,15 +7,16 @@ import {
   createMilestone,
   createPlanned,
   type Envelope,
-  type EnvelopeInput,
+  type Projection,
   type Repeat,
   type RuleMode,
 } from "@/lib/api";
+import { asksSaved, bufferAfter, buildEnvelope, purchaseSuggestion, type Choice, type EnvelopeForm } from "@/lib/envelope-form";
 import { parseEuroToCents } from "@/lib/money";
-import { formatEuro, parsePercentToBp, suggestedMonthly } from "@/lib/plan";
+import { formatEuro, periodOf } from "@/lib/plan";
+import { bufferHeadroom, monthlyRoom } from "@/lib/headroom";
+import { HeadroomNote } from "@/components/headroom";
 import { attempt } from "@/lib/use-load";
-
-type Choice = "fixed_costs" | "savings_goal" | "one_time_purchase" | "one_time_income";
 
 const TYPES: { key: Choice; title: string; text: string }[] = [
   { key: "fixed_costs", title: "Fixed costs", text: "Loan, energy. Fixed € a month, locked." },
@@ -32,11 +33,13 @@ const MODES: { key: Exclude<RuleMode, "none">; title: string; text: string }[] =
 
 /** Three screens: name → type → amount and date. Creates the rows behind the scenes. */
 export function NewEnvelopeDialog({
+  plan,
   envelopes,
   firstMonth,
   onClose,
   onCreated,
 }: {
+  plan: Projection;
   envelopes: Envelope[];
   firstMonth: string;
   onClose: () => void;
@@ -55,13 +58,38 @@ export function NewEnvelopeDialog({
   const [billRepeat, setBillRepeat] = useState<Repeat>("yearly");
   const [incomeTo, setIncomeTo] = useState("");
   const [payMonthly, setPayMonthly] = useState(true);
+  const [saved, setSaved] = useState("");
+  const [startDate, setStartDate] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const targetCents = parseEuroToCents(target);
-  const suggestion =
-    type === "one_time_purchase" && targetCents && date
-      ? suggestedMonthly(targetCents, 0, firstMonth, date)
+  const form: EnvelopeForm = {
+    name, type, mode, amount, percent, target, date, startDate, saved, payMonthly, billAmount, billDate, billRepeat,
+    incomeTo,
+  };
+  const suggestion = purchaseSuggestion(form, firstMonth);
+  const showSaved = asksSaved(form);
+  const bufferNow = envelopes.find((e) => e.kind === "buffer")?.balance_cents ?? 0;
+  const bufferLeft = bufferAfter(form, bufferNow);
+  const incomeHeadroom =
+    type === "one_time_income" && date
+      ? bufferHeadroom(plan, {
+          dayIso: date,
+          direction: "in",
+          envelopeId: incomeTo ? Number(incomeTo) : null,
+          cents: parseEuroToCents(amount) ?? 0,
+        })
+      : null;
+  const purchaseMonthly = type === "one_time_purchase" ? (amount.trim() ? parseEuroToCents(amount) : suggestion) : null;
+  const startMonth = startDate ? periodOf(startDate, plan.month_start_day) : plan.first_month;
+  const room =
+    type === "one_time_purchase" && date
+      ? monthlyRoom(plan, startMonth > plan.first_month ? startMonth : plan.first_month, periodOf(date, plan.month_start_day))
+      : null;
+  // Buffer in the purchase month, as it stands (the price itself is paid from the new envelope).
+  const purchaseHeadroom =
+    type === "one_time_purchase" && date
+      ? bufferHeadroom(plan, { dayIso: date, direction: "in", envelopeId: -1, cents: 0 })
       : null;
 
   const next = () => {
@@ -72,73 +100,18 @@ export function NewEnvelopeDialog({
 
   async function save() {
     setError(null);
-    const cents = parseEuroToCents(amount);
-    if (type === "one_time_income") {
-      if (!cents || cents <= 0 || !date) return setError("Enter an amount and a date");
-      setBusy(true);
-      const ok = await attempt(
-        () =>
-          createPlanned({
-            title: name.trim(),
-            direction: "in",
-            amount_cents: cents,
-            date,
-            envelope_id: incomeTo ? Number(incomeTo) : null,
-            repeat: "none",
-            end_date: null,
-          }),
-        setError,
-      );
-      setBusy(false);
-      if (ok) onCreated();
-      return;
-    }
-
-    const input: EnvelopeInput = { name: name.trim(), kind: type, rule_mode: "fixed", rule_value: 0 };
-    if (type === "fixed_costs") {
-      if (!cents || cents <= 0) return setError("Enter the monthly amount");
-      input.rule_value = cents;
-      input.spend_monthly = payMonthly;
-    } else if (type === "one_time_purchase") {
-      const monthly = cents ?? suggestion;
-      if (!targetCents || !date || !monthly) return setError("Enter the price and the date");
-      Object.assign(input, { rule_value: monthly, target_cents: targetCents, target_date: date });
-    } else {
-      input.rule_mode = mode;
-      if (mode === "fixed") {
-        if (!cents || cents <= 0) return setError("Enter the monthly amount");
-        input.rule_value = cents;
-      } else if (mode === "percent") {
-        const bp = parsePercentToBp(percent);
-        if (!bp) return setError("Enter a percentage between 0.01 and 100");
-        input.rule_value = bp;
-      }
-      if (target) {
-        if (!targetCents) return setError("The target is not a valid amount");
-        input.target_cents = targetCents;
-      }
-    }
-
+    const built = buildEnvelope(form, firstMonth);
+    if (!built.ok) return setError(built.error);
+    const plan = built.plan;
     setBusy(true);
     const ok = await attempt(async () => {
-      const envelope = await createEnvelope(input);
-      if (type === "one_time_purchase") {
-        await createMilestone({ envelope_id: envelope.id, title: `Buy ${input.name}`, date, amount_cents: targetCents! });
-        await createPlanned({
-          envelope_id: envelope.id, direction: "out", title: `Buy ${input.name}`,
-          amount_cents: targetCents!, date, repeat: "none", end_date: null,
-        });
+      if (plan.kind === "income") {
+        await createPlanned(plan.planned);
+        return;
       }
-      if (type === "savings_goal" && targetCents && date) {
-        await createMilestone({ envelope_id: envelope.id, title: input.name, date, amount_cents: targetCents });
-      }
-      const billCents = parseEuroToCents(billAmount);
-      if (type === "fixed_costs" && !payMonthly && billCents && billDate) {
-        await createPlanned({
-          envelope_id: envelope.id, direction: "out", title: `${input.name} bill`,
-          amount_cents: billCents, date: billDate, repeat: billRepeat, end_date: null,
-        });
-      }
+      const envelope = await createEnvelope(plan.envelope);
+      if (plan.milestone) await createMilestone({ ...plan.milestone, envelope_id: envelope.id });
+      for (const item of plan.planned ?? []) await createPlanned({ ...item, envelope_id: envelope.id });
     }, setError);
     setBusy(false);
     if (ok) onCreated();
@@ -222,8 +195,8 @@ export function NewEnvelopeDialog({
               </div>
               {mode === "fixed" && (
                 <label className="field">
-                  Per month (€)
-                  <input id="env-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="300" />
+                  Per month (€, empty for nothing monthly)
+                  <input id="env-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" />
                 </label>
               )}
               {mode === "percent" && (
@@ -238,10 +211,15 @@ export function NewEnvelopeDialog({
                   <input id="env-target" inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="7500" />
                 </label>
                 <label className="field">
-                  Reach it by (optional)
+                  Goal date (optional)
                   <input id="env-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
                 </label>
               </div>
+              {date && (
+                <p className="small mute">
+                  It saves until that month, is spent then, and disappears after you close that month.
+                </p>
+              )}
             </>
           )}
 
@@ -262,6 +240,17 @@ export function NewEnvelopeDialog({
                 <input id="env-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={suggestion ? String(Math.ceil(suggestion / 100)) : "300"} />
               </label>
               {suggestion !== null && <p className="small">Suggested: <b>{formatEuro(suggestion)} / month</b></p>}
+              {room && purchaseMonthly !== null && (
+                <p className="small" role="status">
+                  Each month at least <b>{formatEuro(room.cents)}</b> now goes to Buffer and &ldquo;the rest&rdquo;
+                  envelopes. Saving {formatEuro(purchaseMonthly)} for this leaves{" "}
+                  <b style={{ color: room.cents - purchaseMonthly < 0 ? "var(--hot)" : "var(--ok)" }}>
+                    {formatEuro(room.cents - purchaseMonthly)}
+                  </b>
+                  {room.cents - purchaseMonthly < 0 ? " — other envelopes would get less." : "."}
+                </p>
+              )}
+              <HeadroomNote headroom={purchaseHeadroom} />
             </>
           )}
 
@@ -287,6 +276,31 @@ export function NewEnvelopeDialog({
                 </select>
               </label>
             </div>
+          )}
+          {type === "one_time_income" && <HeadroomNote headroom={incomeHeadroom} />}
+
+          {type !== "one_time_income" && (
+            <label className="field">
+              {type === "fixed_costs" && payMonthly ? "First payment on (optional)" : "Start saving on (optional)"}
+              <input id="env-start" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+              <span className="small mute">Leave empty to start now. Until then it takes nothing.</span>
+            </label>
+          )}
+
+          {showSaved && (
+            <label className="field">
+              Already saved for this today (€)
+              <input id="env-saved" inputMode="decimal" value={saved} onChange={(e) => setSaved(e.target.value)} placeholder="0" />
+              <span className="small mute">
+                Comes out of Buffer ({formatEuro(bufferNow)} now), so your total stays the same. Leave empty if none.
+              </span>
+              {bufferLeft !== null && (
+                <span className={`small${bufferLeft < 0 ? " error" : ""}`}>
+                  Buffer after: {formatEuro(bufferLeft)}
+                  {bufferLeft < 0 && " — set your starting point on the Month close page first, or take less."}
+                </span>
+              )}
+            </label>
           )}
         </div>
       )}
